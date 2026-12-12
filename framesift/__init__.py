@@ -1,6 +1,6 @@
 """Framesift: sort large photo and video archives safely."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 APP_NAME = "Framesift"
 APP_ID = "framesift"

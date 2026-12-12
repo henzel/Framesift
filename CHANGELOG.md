@@ -6,6 +6,22 @@ All notable changes to Framesift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Changed
+
+- The start screen accepts a folder drop and offers three recent archives. The Library has
+  direct media filters, a reset action, adjustable thumbnail size and contextual batch actions.
+- Manual review shows decision shortcuts and a selectable inspector. Comparison shows
+  pending decisions in the filmstrip and supports full-resolution zoom. Analysis shows
+  selected counts and sizes. Settings groups archive paths and preferences.
+- Keyboard shortcuts switch workspace sections and focus path search in Activity.
+
+### Fixed
+
+- Refusing an incompatible catalog now closes its SQLite connection in both writable and
+  read-only modes.
+
 ## [0.2.0] - 2026-11-26
 
 ### Changed
@@ -94,7 +110,8 @@ First release.
 - Desktop bundles for macOS (Apple Silicon, Intel), Windows x64 and Linux x64 (AppImage) with
   LGPL builds of ffmpeg and exiftool included.
 
-[Unreleased]: https://github.com/henzel/framesift/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/henzel/framesift/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/henzel/framesift/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/henzel/framesift/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/henzel/framesift/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/henzel/framesift/compare/v0.1.1...v0.1.2
