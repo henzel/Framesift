@@ -37,7 +37,7 @@ class FakeWorkspace:
         self.is_open = True
 
 
-def test_folder_tree_model(qtmodeltester) -> None:
+def test_folder_tree_model(qtmodeltester, qapp) -> None:
     gws = FakeWorkspace(FakeCatalog(["a", "a/b", "a/b/c", "d"], ["junk", "screenshots"]))
     model = FolderTreeModel(gws)  # type: ignore[arg-type]
     model.rebuild()

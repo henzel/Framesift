@@ -72,13 +72,7 @@ class JournalModel(QAbstractTableModel):
         row = self.rows[index.row()]
         if role == Qt.ItemDataRole.UserRole:
             return row
-        if role == Qt.ItemDataRole.ToolTipRole:
-            return (
-                row.get("from_rel" if index.column() == 3 else "to_rel")
-                if index.column() in (3, 4)
-                else None
-            )
-        if role != Qt.ItemDataRole.DisplayRole:
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             return None
         col = index.column()
         if col == 0:

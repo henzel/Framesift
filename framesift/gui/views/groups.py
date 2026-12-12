@@ -2,13 +2,34 @@
 
 from __future__ import annotations
 
+import sys
 from collections import OrderedDict
 from functools import partial
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QImage, QKeyEvent, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QWidget
+from PySide6.QtCore import QModelIndex, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from framesift.engine.api import Workspace
 from framesift.engine.apply import apply_group_decision
@@ -16,10 +37,11 @@ from framesift.engine.catalog import Catalog
 from framesift.engine.i18n import t
 from framesift.engine.journal import undo_ops
 from framesift.gui.i18n import tr
+from framesift.gui.media.controls import EmptyReview, review_button
 from framesift.gui.media.image_view import ImageView
 from framesift.gui.models.catalog_list import meta_for_thumbnail
 from framesift.gui.models.tree import human_bytes
-from framesift.gui.ui import button, label, page
+from framesift.gui.ui import draw_icon, elided_label, label, page
 from framesift.gui.workers import ThumbKey, thumbnail_key
 from framesift.gui.workspace import GuiWorkspace
 
@@ -71,6 +93,65 @@ def _undo_group(ws: Workspace, ops: list[str]):
     return undo_ops(ws.catalog, ws.roots, ops, session_id=ws.session_id)
 
 
+class FrameDelegate(QStyledItemDelegate):
+    """Keep the current frame and its pending decision visually independent."""
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        return self.parent().gridSize()
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        current = bool(option.state & QStyle.StateFlag.State_Selected)
+        keep = index.data(Qt.ItemDataRole.UserRole)
+        pixmap = index.data(Qt.ItemDataRole.DecorationRole)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        box = QRectF(option.rect.adjusted(6, 4, -6, -23))
+        clip = QPainterPath()
+        clip.addRoundedRect(box, 6, 6)
+        painter.save()
+        painter.setClipPath(clip)
+        painter.fillRect(box, QColor("#202124"))
+        if pixmap is not None:
+            size = pixmap.size().scaled(box.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+            target = pixmap.rect()
+            target.setSize(size)
+            target.moveCenter(box.center().toPoint())
+            painter.drawPixmap(target, pixmap)
+        painter.restore()
+        if current:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(option.palette.highlight(), 2))
+            painter.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 8, 8)
+
+        badge = QRectF(box.right() - 24, box.top() + 4, 20, 20)
+        painter.setBrush(QColor("#14784c" if keep else "#b62f40"))
+        painter.setPen(QPen(QColor(255, 255, 255, 215), 1))
+        painter.drawEllipse(badge)
+        if keep:
+            check = QPainterPath()
+            check.moveTo(badge.left() + 5, badge.top() + 10)
+            check.lineTo(badge.left() + 9, badge.top() + 14)
+            check.lineTo(badge.left() + 15, badge.top() + 7)
+            painter.setPen(
+                QPen(Qt.GlobalColor.white, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            )
+            painter.drawPath(check)
+        else:
+            draw_icon(painter, badge.adjusted(2, 2, -2, -2), "trash", QColor("white"))
+        caption = option.rect.adjusted(4, option.rect.height() - 20, -4, 0)
+        font = QFont(option.font)
+        font.setPixelSize(12)
+        font.setBold(current)
+        painter.setFont(font)
+        painter.setPen(option.palette.text().color())
+        text = QFontMetrics(font).elidedText(
+            index.data(), Qt.TextElideMode.ElideMiddle, caption.width()
+        )
+        painter.drawText(caption, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
+
+
 class GroupsView(QWidget):
     closed = Signal()
 
@@ -91,9 +172,14 @@ class GroupsView(QWidget):
 
         self.image_view = ImageView(self)
         self.image_view.need_full_resolution.connect(lambda: self._request_image(True))
-        self.message = label(tr("No groups to review."), "context", wrap=True)
+        self.empty = EmptyReview("Back to analysis", "analysis")
+        self.empty.action.clicked.connect(self.closed.emit)
+        self.message = label("", wrap=True)
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.message.setStyleSheet("background: #111214; color: #d7dce5; padding: 24px;")
         self.canvas = QStackedWidget(self)
+        self.canvas.setObjectName("reviewCanvas")
+        self.canvas.setContentsMargins(6, 6, 6, 6)
         self.canvas.addWidget(self.image_view)
         self.canvas.addWidget(self.message)
         self.canvas.setCurrentWidget(self.message)
@@ -105,44 +191,60 @@ class GroupsView(QWidget):
         self.strip.setWrapping(False)
         self.strip.setMovement(QListWidget.Movement.Static)
         self.strip.setHorizontalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
-        self.strip.setIconSize(QSize(104, 66))
-        self.strip.setGridSize(QSize(112, 88))
-        self.strip.setFixedHeight(108)
+        self.strip.setItemDelegate(FrameDelegate(self.strip))
+        self.strip.setUniformItemSizes(True)
+        self.strip.setGridSize(QSize(124, 96))
+        self.strip.setFixedHeight(112)
         self.strip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.strip.currentRowChanged.connect(self._select)
         self.strip.horizontalScrollBar().valueChanged.connect(self._request_visible)
         self.header = label(tr("Compare groups"), "title")
-        self.detail = label("", "context")
-        self.status_label = label("", "caption")
+        self.detail = elided_label("", "context")
+        self.position = label("", "caption")
+        self.status_label = label("", "caption", wrap=True)
         self.feedback = label("", "error", wrap=True)
         self.feedback.hide()
         self.buttons = {
-            "mark": button("Toggle keep", variant="quiet"),
-            "apply": button("Apply decisions", variant="primary"),
-            "skip": button("Skip group", variant="quiet"),
-            "undo": button("Undo", variant="quiet"),
-            "back": button("Back to analysis", variant="quiet"),
+            "mark": review_button("Keep", "Keep (K)", key="K"),
+            "apply": review_button("Apply", "Apply (Enter)", variant="primary", key="↵"),
+            "skip": review_button("Skip", "Skip group (↓)", key="↓"),
+            "undo": review_button(
+                "Undo", "Undo (⌘Z)" if sys.platform == "darwin" else "Undo (Ctrl+Z)", symbol="undo"
+            ),
+            "back": review_button("Back to analysis", "Back (Esc)", symbol="back"),
+            "zoom": review_button("Zoom", "Zoom (Z)", symbol="zoom"),
         }
-        for key, (hint, action) in {
-            "mark": ("Keep (K)", self.toggle_mark),
-            "apply": ("Apply (Enter)", self.apply_group),
-            "skip": ("Skip group (↓)", self.skip_group),
-            "undo": ("Undo (Ctrl+Z)", self.undo),
-            "back": ("Back (Esc)", self.closed.emit),
-        }.items():
-            self.buttons[key].setToolTip(tr(hint))
-            self.buttons[key].clicked.connect(action)
+        self.buttons["mark"].setCheckable(True)
+        self.buttons["mark"].setAccessibleName(tr("Toggle keep"))
+        self.buttons["mark"].clicked.connect(self.toggle_mark)
+        self.buttons["apply"].setAccessibleName(tr("Apply decisions"))
+        self.buttons["apply"].clicked.connect(self.apply_group)
+        self.buttons["skip"].setAccessibleName(tr("Skip group"))
+        self.buttons["skip"].clicked.connect(self.skip_group)
+        self.buttons["undo"].clicked.connect(self.undo)
+        self.buttons["back"].clicked.connect(self.closed.emit)
+        self.buttons["zoom"].setCheckable(True)
+        self.buttons["zoom"].clicked.connect(self.image_view.toggle_zoom)
 
+        identity = QVBoxLayout()
+        identity.setSpacing(2)
+        identity.addWidget(self.header)
+        identity.addWidget(self.detail)
         header = QHBoxLayout()
-        header.addWidget(self.header, 1)
+        header.setSpacing(6)
         header.addWidget(self.buttons["back"])
+        header.addLayout(identity, 1)
+        header.addWidget(self.position)
+        header.addWidget(self.buttons["zoom"])
         bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(self.buttons["undo"])
         bar.addWidget(self.status_label, 1)
-        for key in ("undo", "skip", "mark", "apply"):
+        for key in ("skip", "mark", "apply"):
             bar.addWidget(self.buttons[key])
         layout = page(self)
         layout.addLayout(header)
-        layout.addWidget(self.detail)
+        layout.addWidget(self.empty, 1)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.strip)
         layout.addWidget(self.feedback)
@@ -164,7 +266,7 @@ class GroupsView(QWidget):
             return
         if self._pending:
             return
-        self._empty(tr("Loading groups…"))
+        self._empty(tr("Loading groups…"), loading=True)
         self.gws.request(
             "groups.list",
             partial(_available_groups, self.gws.catalog),
@@ -196,7 +298,7 @@ class GroupsView(QWidget):
         self._pending = False
         self._empty(tr("No groups to review."))
 
-    def _empty(self, text: str) -> None:
+    def _empty(self, text: str, *, loading: bool = False) -> None:
         self.strip.blockSignals(True)
         self._items.clear()
         self._pixmaps.clear()
@@ -209,8 +311,8 @@ class GroupsView(QWidget):
         self.marked.clear()
         self.header.setText(tr("Compare groups"))
         self.detail.clear()
-        self.message.setText(text)
-        self.canvas.setCurrentWidget(self.message)
+        self.empty.message.setText(text)
+        self.empty.action.setVisible(not loading)
         self.image_view.clear()
         self._status()
         self._update_buttons()
@@ -223,7 +325,7 @@ class GroupsView(QWidget):
         if self.gpos >= len(self.groups):
             self._empty(tr("No groups to review."))
             return
-        self._empty(tr("Loading groups…"))
+        self._empty(tr("Loading groups…"), loading=True)
         self.gws.request(
             "groups.members",
             partial(_members, self.gws.catalog, self.groups[self.gpos]),
@@ -259,14 +361,16 @@ class GroupsView(QWidget):
         self._pixmaps[key] = pix
         while len(self._pixmaps) > 48:
             evicted, _ = self._pixmaps.popitem(last=False)
-            self._items[evicted].setIcon(QIcon())
-        self._items[key].setIcon(QIcon(pix))
+            self._items[evicted].setData(Qt.ItemDataRole.DecorationRole, None)
+        self._items[key].setData(Qt.ItemDataRole.DecorationRole, pix)
         if (
             not self._current_loaded
             and self.members
             and thumbnail_key(self.members[self.selected]) == key
         ):
-            self.image_view.set_image(pix, full=False)
+            self.image_view.set_image(
+                pix, full=False, native_size=self._native(self.members[self.selected], pix)
+            )
             self.canvas.setCurrentWidget(self.image_view)
 
     def _request_visible(self, *_args: Any) -> None:
@@ -296,6 +400,8 @@ class GroupsView(QWidget):
         self.selected = row
         self._current_loaded = False
         member = self.members[row]
+        self.buttons["mark"].setChecked(member["id"] in self.marked)
+        self.buttons["zoom"].setEnabled(member["kind"] != "video")
         self._set_feedback("")
         self.gws.image_loader.retain({member["id"]})
         preview = self._pixmaps.get(thumbnail_key(member))
@@ -358,24 +464,42 @@ class GroupsView(QWidget):
     def _refresh_marks(self) -> None:
         for member in self.members:
             item = self._items[thumbnail_key(member)]
-            item.setText(("✓ " if member["id"] in self.marked else "") + member["name"])
+            keep = member["id"] in self.marked
+            item.setData(Qt.ItemDataRole.UserRole, keep)
+            item.setData(
+                Qt.ItemDataRole.AccessibleDescriptionRole, tr("Keep" if keep else "Move to Delete")
+            )
+        self.buttons["mark"].setChecked(self.members[self.selected]["id"] in self.marked)
         if self.gpos < len(self.groups):
             self.header.setText(t("category." + self.groups[self.gpos]["category"]))
         self._status()
 
     def _status(self) -> None:
         count = len(self.groups)
-        text = (
+        self.position.setText(
             tr("{current} of {total}", current=min(self.gpos + 1, count), total=count)
-            if count
+            if self.members
             else ""
         )
-        if self.members:
-            text += "  ·  " + tr("{n} marked to keep", n=len(self.marked))
-        self.status_label.setText(text)
+        self.status_label.setText(
+            tr(
+                "{kept} to keep  ·  {deleted} to delete",
+                kept=len(self.marked),
+                deleted=len(self.members) - len(self.marked),
+            )
+            if self.members
+            else ""
+        )
 
     def _update_buttons(self) -> None:
         editable = self.gws.can_write and not self._pending
+        self.empty.setVisible(not self.members)
+        self.canvas.setVisible(bool(self.members))
+        for key in ("back", "zoom", "mark", "skip", "apply"):
+            self.buttons[key].setVisible(bool(self.members))
+        self.buttons["undo"].setVisible(bool(self.members or self.undo_stack))
+        if not self.members:
+            self.buttons["mark"].setChecked(False)
         self.buttons["mark"].setEnabled(editable and bool(self.members))
         self.buttons["apply"].setEnabled(editable and bool(self.members))
         self.buttons["skip"].setEnabled(not self._pending and bool(self.members))
@@ -464,6 +588,8 @@ class GroupsView(QWidget):
             self.skip_group()
         elif key == Qt.Key.Key_Z and control:
             self.undo()
+        elif key == Qt.Key.Key_Z and self.members:
+            self.buttons["zoom"].click()
         elif key == Qt.Key.Key_Escape:
             self.closed.emit()
         else:

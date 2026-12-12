@@ -78,7 +78,9 @@ def main() -> None:
             lambda: win.gws.is_open and not win.gws.busy and win.browser.model.rowCount() > 0
         )
         win.browser.sort_box.setCurrentIndex(1)
-        wait_until(lambda: not win.browser.model.loading and len(win.browser.model._thumbs) >= 12)
+        # A compact window may only display a few decodable thumbnails.
+        wait_until(lambda: not win.browser.model.loading and bool(win.browser.model._thumbs))
+        wait_until(lambda: not win.gws.media_busy)
         wait(450)
         win.grab().save(str(out / "browser.png"))
         win.browser.filter_box.setCurrentIndex(1)

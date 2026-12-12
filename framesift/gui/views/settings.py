@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
-    QListWidget,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -33,7 +32,8 @@ class FolderPicker(QWidget):
         super().__init__(parent)
         self.edit = QLineEdit(self)
         self.edit.setProperty("role", "path")
-        self.button = button("Choose…", variant="quiet")
+        self.edit.textChanged.connect(self.edit.setToolTip)
+        self.button = button("Choose…", variant="secondary")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.edit, 1)
@@ -83,21 +83,37 @@ class SettingsView(QWidget):
         self.workers.setValue(int(prefs.get("workers", 0)))
         self.low_priority = QCheckBox(tr("Low priority"), self)
         self.low_priority.setChecked(bool(prefs.get("low_priority", False)))
-        self.open_btn = button("Open archive", variant="primary")
+        self.open_btn = button("Open archive", variant="primary", symbol="folder")
         self.open_btn.setEnabled(False)
-        self.purge_btn = button("Empty the Delete folder…", variant="danger")
+        self.purge_btn = button("Empty the Delete folder…", variant="danger", symbol="trash")
         self.purge_btn.setEnabled(False)
-        self.recent = QListWidget(self)
+        self.recent = QComboBox(self)
         self.recent.setAccessibleName(tr("Recent"))
-        self.recent.setMaximumHeight(108)
+        self.recent.setPlaceholderText(tr("Recent"))
+        self.recent.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.recent.setMinimumContentsLength(13)
 
         content = QWidget(self)
         content.setObjectName("scrollContent")
-        content.setMaximumWidth(860)
+        body = QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 8, 8)
+        body.setSpacing(10)
+        folders = QHBoxLayout()
+        folders.addWidget(label(tr("Archive folders"), "section"), 1)
+        folders.addWidget(self.recent)
+        body.addLayout(folders)
+
+        archive = QWidget(content)
+        archive.setObjectName("inspector")
+        archive_layout = QVBoxLayout(archive)
+        archive_layout.setContentsMargins(16, 14, 16, 14)
+        archive_layout.setSpacing(12)
         form = QFormLayout()
-        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setHorizontalSpacing(16)
         form.setVerticalSpacing(10)
         for key, picker in (
             ("Source folder", self.source),
@@ -107,32 +123,43 @@ class SettingsView(QWidget):
             title = label(tr(key))
             title.setBuddy(picker.edit)
             picker.edit.setAccessibleName(tr(key))
+            picker.button.setAccessibleName(f"{tr(key)} · {tr('Choose…')}")
             form.addRow(title, picker)
-        form.addRow("", self.subfolders)
-        general = QFormLayout()
-        general.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        general.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        general.setVerticalSpacing(10)
-        general.addRow(tr("Language"), self.language)
-        general.addRow(tr("Thumbnail cache limit (GB)"), self.cache_limit)
-        general.addRow(tr("Worker processes"), self.workers)
-        general.addRow("", self.low_priority)
-        body = QVBoxLayout(content)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(12)
-        body.addWidget(label(tr("Archive folders"), "section"))
-        body.addLayout(form)
-        body.addWidget(self.open_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        body.addSpacing(7)
+        archive_layout.addLayout(form)
+        actions = QHBoxLayout()
+        actions.addWidget(self.subfolders)
+        actions.addStretch(1)
+        actions.addWidget(self.open_btn)
+        archive_layout.addLayout(actions)
+        body.addWidget(archive)
+
+        body.addSpacing(10)
         body.addWidget(label(tr("General"), "section"))
-        body.addLayout(general)
-        body.addSpacing(7)
-        body.addWidget(label(tr("Storage"), "section"))
-        body.addWidget(self.purge_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        body.addSpacing(7)
-        self.recent_label = label(tr("Recent"), "section")
-        body.addWidget(self.recent_label)
-        body.addWidget(self.recent)
+        general = QWidget(content)
+        general.setObjectName("inspector")
+        settings = QVBoxLayout(general)
+        settings.setContentsMargins(16, 14, 16, 14)
+        settings.setSpacing(12)
+        for key, control in (
+            ("Language", self.language),
+            ("Thumbnail cache limit (GB)", self.cache_limit),
+            ("Worker processes", self.workers),
+        ):
+            title = label(tr(key))
+            title.setBuddy(control)
+            row = QHBoxLayout()
+            row.addWidget(title)
+            row.addStretch(1)
+            row.addWidget(control)
+            settings.addLayout(row)
+        settings.addWidget(self.low_priority, 0, Qt.AlignmentFlag.AlignLeft)
+        body.addWidget(general)
+
+        body.addSpacing(10)
+        storage = QHBoxLayout()
+        storage.addWidget(label(tr("Storage"), "section"), 1)
+        storage.addWidget(self.purge_btn)
+        body.addLayout(storage)
         body.addStretch(1)
 
         scroll = QScrollArea(self)
@@ -152,16 +179,20 @@ class SettingsView(QWidget):
         self.cache_limit.valueChanged.connect(lambda v: prefs.set("cache_limit_gb", float(v)))
         self.workers.valueChanged.connect(lambda v: prefs.set("workers", int(v)))
         self.low_priority.toggled.connect(lambda c: prefs.set("low_priority", bool(c)))
-        self.recent.itemDoubleClicked.connect(lambda item: self.set_source(item.text()))
+        self.recent.activated.connect(self._select_recent)
         self.reload_recent()
 
     def reload_recent(self) -> None:
         self.recent.clear()
         recent = self.prefs.get("recent", [])
         self.recent.setVisible(bool(recent))
-        self.recent_label.setVisible(bool(recent))
-        for s in recent:
-            self.recent.addItem(s)
+        for source in recent:
+            self.recent.addItem(source)
+        self.recent.setCurrentIndex(-1)
+
+    def _select_recent(self, index: int) -> None:
+        self.set_source(self.recent.itemText(index))
+        self.recent.setCurrentIndex(-1)
 
     def set_source(self, source: str) -> None:
         self.source.set_path(source)

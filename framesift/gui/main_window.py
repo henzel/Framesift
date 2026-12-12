@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QProgressBar,
+    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -32,7 +33,7 @@ from framesift.gui.i18n import tr
 from framesift.gui.models.tree import human_bytes
 from framesift.gui.prefs import Prefs
 from framesift.gui.theme import is_dark
-from framesift.gui.ui import button, icon, label, workspace_style
+from framesift.gui.ui import application_icon, button, icon, label, set_button_icon, workspace_style
 from framesift.gui.views.auto import AutoView
 from framesift.gui.views.browser import BrowserView
 from framesift.gui.views.groups import GroupsView
@@ -125,6 +126,7 @@ class MainWindow(QMainWindow):
         self.browser.open_review.connect(self._open_review)
         self.browser.open_folder.connect(self.choose_folder)
         self.browser.open_recent.connect(self.open_saved)
+        self.browser.welcome.settings_requested.connect(self.nav_actions["settings"].trigger)
         self.browser.tree.clicked.connect(self._folder_clicked)
         self.browser.status.connect(self._show_message)
         self.review.closed.connect(lambda: self.show_page("browser"))
@@ -153,14 +155,19 @@ class MainWindow(QMainWindow):
     def _sidebar(self) -> QWidget:
         sidebar = QWidget(self)
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(211)
+        sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 16, 12, 13)
-        layout.setSpacing(4)
-        self.open_button = button("Open folder…", variant="quiet")
-        self.open_button.clicked.connect(self.choose_folder)
-        layout.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addSpacing(11)
+        layout.setContentsMargins(11, 19, 11, 12)
+        layout.setSpacing(3)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(6, 0, 0, 0)
+        brand.setSpacing(6)
+        mark = label()
+        mark.setPixmap(application_icon().pixmap(QSize(36, 36), 2))
+        brand.addWidget(mark)
+        brand.addWidget(label(APP_NAME, "brand"), 1)
+        layout.addLayout(brand)
+        layout.addSpacing(16)
         self.nav_group = QActionGroup(self)
         self.nav_group.setExclusive(True)
         for name, (title, _) in NAVIGATION.items():
@@ -173,7 +180,7 @@ class MainWindow(QMainWindow):
             nav.setDefaultAction(action)
             nav.setProperty("role", "navigation")
             nav.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            nav.setIconSize(QSize(18, 18))
+            nav.setIconSize(QSize(25, 19))
             nav.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             nav.setAccessibleName(tr(title))
             self.nav_buttons[name] = nav
@@ -184,6 +191,10 @@ class MainWindow(QMainWindow):
         self.folder_label.setContentsMargins(8, 0, 0, 2)
         layout.addWidget(self.folder_label)
         layout.addWidget(self.browser.tree, 1)
+        self.open_button = button("Open folder…", variant="secondary", symbol="folder")
+        self.open_button.clicked.connect(self.choose_folder)
+        layout.addWidget(self.open_button)
+        layout.addSpacing(5)
         layout.addWidget(self.nav_buttons["settings"])
         return sidebar
 
@@ -199,25 +210,42 @@ class MainWindow(QMainWindow):
         self.nav_actions["settings"].setShortcut(QKeySequence.StandardKey.Preferences)
         file_menu.addAction(self.nav_actions["settings"])
         view = self.menuBar().addMenu(tr("View"))
-        for name in ("browser", "review", "groups", "auto", "journal"):
+        for i, name in enumerate(("browser", "review", "groups", "auto", "journal"), start=1):
+            self.nav_actions[name].setShortcut(QKeySequence(f"Ctrl+{i}"))
             view.addAction(self.nav_actions[name])
         view.addSeparator()
         toggle = view.addAction(tr("Show Sidebar"))
         toggle.setCheckable(True)
         toggle.setChecked(True)
         toggle.setShortcut(QKeySequence("Ctrl+Alt+S"))
-        toggle.toggled.connect(self.sidebar.setVisible)
+        self.sidebar_action = toggle
+        toggle.toggled.connect(self._sync_sidebar)
+        self.browser.toggle_sidebar.clicked.connect(toggle.trigger)
         find = QShortcut(QKeySequence.StandardKey.Find, self)
         find.activated.connect(self._focus_search)
 
     def _appearance_changed(self, *_args: Any) -> None:
         dark = is_dark(QApplication.instance())
         self.setStyleSheet(workspace_style(dark))
-        color = QColor("#d4dae5" if dark else "#404a59")
+        color = QColor("#79baff" if dark else "#0869d9")
         for name, (_, symbol) in NAVIGATION.items():
-            self.nav_actions[name].setIcon(icon(symbol, color))
-        self.open_button.setIcon(icon("folder", color))
-        self.browser.rescan_btn.setIcon(icon("refresh", color))
+            glyph = icon(symbol, color, 19)
+            white = icon(symbol, QColor("white"), 19)
+            glyph.addPixmap(white.pixmap(QSize(19, 19), 2), QIcon.Mode.Normal, QIcon.State.On)
+            self.nav_actions[name].setIcon(glyph)
+        for widget in self.findChildren(QPushButton):
+            set_button_icon(widget, dark)
+
+    def _sync_sidebar(self) -> None:
+        # Always provide a way back from Settings before the first archive is open.
+        if self.gws.is_open:
+            self.sidebar.setVisible(self.sidebar_action.isChecked())
+        else:
+            self.sidebar.setVisible(self.pages.currentWidget() is self.settings)
+        self.sidebar_action.setEnabled(self.gws.is_open)
+        text = tr("Show Sidebar" if self.sidebar.isHidden() else "Hide Sidebar")
+        self.browser.toggle_sidebar.setAccessibleName(text)
+        self.browser.toggle_sidebar.setToolTip(text)
 
     def _navigate(self, name: str, _checked: bool = False) -> None:
         if name == "review" and not self.review.ids and self.browser.open_btn.isEnabled():
@@ -235,6 +263,7 @@ class MainWindow(QMainWindow):
             self.auto.deactivate()
         self.pages.setCurrentIndex(self.page_index[name])
         self.nav_actions[name].setChecked(True)
+        self._sync_sidebar()
         if name == "review":
             self.review.show_current()
             self.review.setFocus()
@@ -245,14 +274,18 @@ class MainWindow(QMainWindow):
         elif name == "journal":
             self.journal.reload()
         elif name == "browser":
-            self.browser.list.setFocus()
+            target = self.browser.list if self.gws.is_open else self.browser.welcome.choose
+            target.setFocus()
 
     def _open_review(self, ids: list[int], position: int, query: Any) -> None:
         self.review.start(ids, position, query, self.browser.model.cached_thumbnail(position))
         self.show_page("review")
 
     def _focus_search(self) -> None:
-        if self.gws.is_open:
+        if self.pages.currentWidget() is self.journal:
+            self.journal.search.setFocus()
+            self.journal.search.selectAll()
+        elif self.gws.is_open:
             self.show_page("browser")
             self.browser.search.setFocus()
             self.browser.search.selectAll()
@@ -381,8 +414,10 @@ class MainWindow(QMainWindow):
         self.settings.purge_btn.setEnabled(self.gws.can_write)
         for name in ("review", "groups", "auto", "journal"):
             self.nav_actions[name].setEnabled(self.gws.is_open)
+            self.nav_buttons[name].setVisible(self.gws.is_open)
         # Retain an expanding sidebar slot while there is no tree.
         self.folder_label.setVisible(self.gws.is_open)
+        self._sync_sidebar()
 
     def _show_message(self, message: str) -> None:
         self.statusBar().showMessage(message, 10000)
