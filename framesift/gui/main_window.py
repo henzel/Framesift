@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from framesift.gui.views.groups import GroupsView
 from framesift.gui.views.journal import JournalView
 from framesift.gui.views.manual import ReviewView
 from framesift.gui.views.settings import SettingsView
+from framesift.gui.views.updates import UpdateDialog
 from framesift.gui.workspace import GuiWorkspace
 
 NAVIGATION = {
@@ -78,6 +80,8 @@ class MainWindow(QMainWindow):
         self.review = ReviewView(self.gws, self)
         self.journal = JournalView(self.gws, self)
         self.settings = SettingsView(self.prefs, self)
+        self.updates = UpdateDialog(self.gws, self)
+        self.updates.accepted.connect(self.close)
         self.groups = GroupsView(self.gws, self)
         self.auto = AutoView(self.gws, self)
         self.pages = QStackedWidget(self)
@@ -223,6 +227,14 @@ class MainWindow(QMainWindow):
         self.browser.toggle_sidebar.clicked.connect(toggle.trigger)
         find = QShortcut(QKeySequence.StandardKey.Find, self)
         find.activated.connect(self._focus_search)
+        self.update_action = QAction(tr("Check for updates"), self)
+        if sys.platform == "darwin":
+            self.update_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+            file_menu.addAction(self.update_action)
+        else:
+            self.menuBar().addMenu(tr("Help")).addAction(self.update_action)
+        self.update_action.triggered.connect(self.updates.check)
+        self.settings.update_btn.clicked.connect(self.update_action.trigger)
 
     def _appearance_changed(self, *_args: Any) -> None:
         dark = is_dark(QApplication.instance())
@@ -538,6 +550,13 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.close)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.updates.job:
+            if self.updates.cancel.isEnabled():
+                self.updates.rejected.connect(self.close, Qt.ConnectionType.SingleShotConnection)
+            self.updates.reject()
+            event.ignore()
+            return
+        self.update_action.setEnabled(False)
         if self.gws.is_open or self.gws.opening or self.gws.media_busy:
             if not self._closing:
                 self._closing = True

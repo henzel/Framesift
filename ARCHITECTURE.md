@@ -671,6 +671,7 @@ Versions are the current PyPI releases (checked 2026-09-25).
 | psutil | 7.2 | BSD-3 | volume types, nice/ionice |
 | send2trash | 2.1 | BSD-3 | system trash for purge |
 | platformdirs | 4.11 | MIT | cache/config dirs |
+| certifi | current | MPL-2.0 | HTTPS root certificates for the desktop updater |
 | PySide6 | 6.11 | LGPL-3.0 (dynamic linking; Qt Multimedia's FFmpeg is an LGPL build) | GUI only (`framesift[gui]`) |
 | pyobjc-framework-Cocoa | 11.x | MIT | macOS only: NSFileManager trash API for send2trash |
 | ffmpeg / ffprobe | 7.1+ | LGPL-2.1+ (builds configured without `--enable-gpl`/`--enable-nonfree`) | video thumbnails, ffprobe fallback, HEIC fallback, playback fallback |
@@ -859,6 +860,22 @@ processing events. Live SMB throughput depends on the NAS and network.
     time in nanoseconds on the NAS's own disk and in 100 ns steps over SMB, so an exact
     comparison made a desktop rescan treat every file the NAS had scanned as changed, discarding
     its metadata and analysis, and the next NAS scan did the same the other way round.
+29. Desktop update checks run only on request, through a GUI job independent of the catalog.
+    Settings and the application menu (Help on Windows/Linux) use the same dialog. The trust
+    source is the [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+    for `henzel/Framesift` over HTTPS. Publish a stable `vX.Y.Z` tag matching the bundled
+    version and the filenames in §18. Drafts are invisible. Only a strictly newer version
+    with an exact platform match, size and GitHub SHA-256 digest can be installed. The digest
+    verifies the bytes against GitHub's metadata and does not provide an independent publisher
+    signature. Requests carry no archive data. The CLI and engine do no update checks.
+    Installation requires confirmation, an idle archive and a writable packaged installation.
+    Stage beside the running bundle, verify the CLI version and run the new GUI's `--smoke-test`
+    with isolated preferences and cache. After normal workspace shutdown, exchange the app
+    bundle or AppImage atomically and swap back if relaunch fails. Windows uses a PowerShell
+    helper that waits for the process to release its files and replaces only the two executables
+    and `_internal`, with rollback on error. Use a fresh
+    [PyInstaller environment](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html)
+    for the new process.
 
 ## 22. Milestones
 

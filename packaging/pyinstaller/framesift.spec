@@ -30,6 +30,8 @@ assert GUI_EXE.lower() != CLI_EXE.lower(), "GUI and CLI executable names collide
 
 binaries = []
 datas = collect_data_files("framesift", includes=["engine/schema/*.sql", "gui/resources/*.png"])
+if PLATFORM == "windows":
+    datas += collect_data_files("framesift", includes=["gui/resources/update.ps1"])
 if BIN_DIR.is_dir():
     for entry in BIN_DIR.iterdir():
         if entry.is_file():
@@ -43,7 +45,7 @@ hiddenimports = [
     "pi_heif",
     "PySide6.QtMultimedia",
     "PySide6.QtMultimediaWidgets",
-    "PIL.HeifImagePlugin",
+    "pi_heif.as_plugin",
     "psutil",
     "send2trash",
 ]
