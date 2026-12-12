@@ -609,9 +609,10 @@ and as GUI sliders, and re-evaluation after a slider change needs no filesystem 
   keeper starts marked. Applying a group and reversing its exact journal entries use the
   same background action lane as manual review.
 * **Analysis** runs the existing pipeline and displays selected categories, thumbnails and
-  report-only entries. Threshold changes are debounced and reuse stored measurements. The
-  selected count, byte total and Apply button wait for the report that corresponds to the current
-  selection and thresholds.
+  report-only entries. Preview grids switch from six to three columns when space is tight,
+  and options can wrap beneath their labels. Threshold changes reuse stored measurements
+  after a debounce interval. The selected count, byte total and Apply button wait for the
+  report that corresponds to the current selection and thresholds.
 * **Activity** shows recent moves with debounced path search, filters and undo by scope.
   **Settings** exposes archive paths, storage and processing preferences. Root validation
   runs on open. Purge retains the existing explicit local-trash or network-delete confirmation.

@@ -6,7 +6,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QImage, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -38,6 +38,8 @@ from framesift.gui.workspace import GuiWorkspace
 
 EXAMPLES = 12
 EXAMPLE_COLUMNS = 6
+COMPACT_COLUMNS = 3
+MIN_PREVIEW_WIDTH = 26
 ANALYSIS_JOBS = {"classify", "apply", "scan", "live_photos"}
 
 
@@ -65,7 +67,7 @@ class ExamplePreview(QWidget):
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
-        self.setMinimumWidth(26)
+        self.setMinimumWidth(MIN_PREVIEW_WIDTH)
         self.setContentsMargins(0, 0, 6, 0)
         self.setFixedHeight(46)
         self.image = QImage()
@@ -122,15 +124,16 @@ class CategoryCard(QWidget):
         stats.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignRight)
 
         self.examples = QWidget(self)
+        self.examples.setMinimumWidth(COMPACT_COLUMNS * MIN_PREVIEW_WIDTH)
         self.examples.setMaximumWidth(EXAMPLE_COLUMNS * 74)
         self.grid = QGridLayout(self.examples)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setVerticalSpacing(6)
         self.grid.setHorizontalSpacing(0)
-        for col in range(EXAMPLE_COLUMNS):
-            self.grid.setColumnStretch(col, 1)
-            self.grid.setColumnMinimumWidth(col, 26)
         self._labels: list[ExamplePreview] = []
+        self._columns = EXAMPLE_COLUMNS
+        self._layout_examples()
+        self.examples.installEventFilter(self)
         self.thumbs: dict[int, ExamplePreview] = {}
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 10)
@@ -141,13 +144,29 @@ class CategoryCard(QWidget):
         layout.setAlignment(details, Qt.AlignmentFlag.AlignVCenter)
         layout.setAlignment(stats, Qt.AlignmentFlag.AlignVCenter)
 
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.examples and event.type() == QEvent.Type.Resize:
+            compact = self.examples.width() < EXAMPLE_COLUMNS * MIN_PREVIEW_WIDTH
+            columns = COMPACT_COLUMNS if compact else EXAMPLE_COLUMNS
+            if self._columns != columns:
+                self._columns = columns
+                self._layout_examples()
+        return super().eventFilter(obj, event)
+
+    def _layout_examples(self) -> None:
+        for col in range(EXAMPLE_COLUMNS):
+            self.grid.setColumnStretch(col, int(col < self._columns))
+        for i, image in enumerate(self._labels):
+            self.grid.removeWidget(image)
+            self.grid.addWidget(image, i // self._columns, i % self._columns)
+
     def set_report(self, report: CategoryReport) -> None:
         self.count_label.setText(f"{report.count:,}")
         self.size_label.setText(human_bytes(report.bytes))
         self.summary.setText(f"{tr('Confidence')} · {t(f'confidence.{report.confidence}')}")
         for i in range(len(self._labels), min(len(report.examples), EXAMPLES)):
             image = ExamplePreview(self.examples)
-            self.grid.addWidget(image, i // EXAMPLE_COLUMNS, i % EXAMPLE_COLUMNS)
+            self.grid.addWidget(image, i // self._columns, i % self._columns)
             self._labels.append(image)
         self.thumbs.clear()
         for image in self._labels:
@@ -310,6 +329,7 @@ class AutoView(QWidget):
         options = QWidget(self)
         options.setObjectName("inspector")
         form = QFormLayout(options)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setContentsMargins(16, 14, 16, 14)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
