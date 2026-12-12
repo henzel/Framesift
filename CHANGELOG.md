@@ -6,6 +6,11 @@ All notable changes to Framesift are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Check for stable desktop updates from Settings or the app menu. After confirmation,
+  Framesift verifies the download, tests the new build and restarts in place.
+
 ## [0.3.0] - 2026-12-12
 
 ### Changed

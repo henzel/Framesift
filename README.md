@@ -69,6 +69,19 @@ Downloads are on the [Releases](https://github.com/henzel/framesift/releases) pa
   then `framesift-gui`. Install `ffmpeg` (video thumbnails and playback fallback) and optionally
   `exiftool` (RAW previews) with your package manager; the desktop bundles ship LGPL builds.
 
+### Update the desktop app
+
+Open **Settings → Check for updates**, even before opening an archive. If a newer stable
+release is available, choose **Update and restart** or **Later**. Framesift downloads the
+package for your computer, checks its size and SHA-256, tests the new app, then replaces
+the installed copy and reopens it. You can cancel during the download. Finish any archive
+operation before installing. Your photos, catalogs and settings stay in place.
+
+The app needs write access to its installation folder. On macOS, run it from Applications
+instead of the disk image. On Windows, keep the extracted folder together. On Linux, run
+the AppImage. Source installs can check for releases and open the downloads page.
+If your version has no update button, install a release with this feature once.
+
 ## Quick start
 
 1. Drop one folder onto the [start screen](docs/screenshots/welcome.png), click **Choose Folder…**,
@@ -204,7 +217,9 @@ lists are always written as CSV/JSON next to the catalog. Exit codes: 0 ok, 1 er
 
 ## FAQ
 
-**Is anything uploaded anywhere?** No. Everything runs locally; there is no network code.
+**Is anything uploaded anywhere?** Photos, metadata, file paths and catalogs stay local.
+The desktop app contacts GitHub only when you check for updates or request a download.
+Opening Framesift and working with your archives require no internet connection.
 
 **Where is the catalog?** `<Review>/.framesift/catalog.db` (SQLite), next to the lock file,
 logs and reports. Thumbnails are cached in your user cache folder (2 GB by default, adjustable),

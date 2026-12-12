@@ -35,6 +35,7 @@ dependencies = [
 [project.optional-dependencies]
 gui = [
   "PySide6>=6.8",
+  "certifi",
   "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
 ]
 dev = [

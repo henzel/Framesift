@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from framesift import DEFAULT_DELETE_DIRNAME, DEFAULT_REVIEW_DIRNAME
+from framesift import DEFAULT_DELETE_DIRNAME, DEFAULT_REVIEW_DIRNAME, __version__
 from framesift.gui.i18n import tr
 from framesift.gui.prefs import Prefs
 from framesift.gui.ui import button, label, page
@@ -167,7 +167,12 @@ class SettingsView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
         layout = page(self)
-        layout.addWidget(label(tr("Settings"), "title"))
+        header = QHBoxLayout()
+        header.addWidget(label(tr("Settings"), "title"), 1)
+        header.addWidget(label(f"Framesift {__version__}", "caption"))
+        self.update_btn = button("Check for updates", variant="secondary")
+        header.addWidget(self.update_btn)
+        layout.addLayout(header)
         layout.addWidget(scroll, 1)
 
         idx = self.language.findData(prefs.get("language", "system"))

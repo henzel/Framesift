@@ -16,6 +16,7 @@ as separate processes. License texts are shipped next to the binaries in the bun
 | psutil | 7.x | BSD-3-Clause | volume types, process priority |
 | send2trash | 2.x | BSD-3-Clause | system trash for purge |
 | platformdirs | 4.x | MIT | cache and config directories |
+| certifi | current | MPL-2.0 | CA certificates for desktop update requests ([source](https://github.com/certifi/python-certifi)) |
 | PySide6 / Qt 6 (incl. Qt Multimedia's FFmpeg) | 6.11 | LGPL-3.0 | GUI, video playback; dynamic libraries |
 | pyobjc-framework-Cocoa (macOS) | 11.x | MIT | trash API |
 | FFmpeg (ffmpeg, ffprobe) | BtbN master-latest LGPL builds (Windows, Linux); 7.1.1 built from source (macOS) | LGPL-2.1-or-later (built without `--enable-gpl`/`--enable-nonfree`) | video thumbnails and frames, HEIC fallback, metadata fallback; separate process |
