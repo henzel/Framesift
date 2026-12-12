@@ -235,6 +235,7 @@ class Catalog:
         if not read_only:
             lock = CatalogLock(catalog_dir)
             lock.acquire(force=force_lock)
+        conn: sqlite3.Connection | None = None
         try:
             if network is None:
                 network = is_network_path(catalog_dir)
@@ -268,8 +269,12 @@ class Catalog:
                 cat._check_version()
             return cat
         except Exception:
-            if lock:
-                lock.release()
+            try:
+                if conn is not None:
+                    conn.close()
+            finally:
+                if lock:
+                    lock.release()
             raise
 
     def close(self) -> None:

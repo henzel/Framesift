@@ -139,13 +139,25 @@ def test_rescan_over_smb_keeps_files_unchanged(tmp_path: Path) -> None:
     cat.close()
 
 
-def test_schema_too_new_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read_only", [False, True])
+def test_schema_too_new_is_refused(tmp_path: Path, monkeypatch, read_only: bool) -> None:
     cat = Catalog.open(tmp_path / "r")
     cat.set_meta("schema_version", "999")
     cat.commit()
     cat.close()
+    opened = []
+    connect = sqlite3.connect
+
+    def track_connection(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", track_connection)
     with pytest.raises(SchemaTooNew):
-        Catalog.open(tmp_path / "r")
+        Catalog.open(tmp_path / "r", read_only=read_only)
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].execute("SELECT 1")
     assert not (tmp_path / "r" / ".framesift" / "lock").exists()
 
 
