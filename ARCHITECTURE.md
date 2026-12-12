@@ -580,7 +580,9 @@ and as GUI sliders, and re-evaluation after a slider change needs no filesystem 
 * The desktop workspace uses PySide6 and follows system appearance. The macOS frame, menus
   and folder chooser use the platform controls. `gui/ui.py` defines the shared spacing,
   color and control treatment. The sidebar combines the main work areas and the archive
-  tree. `gui/i18n.py` supplies English and Russian labels.
+  tree. `gui/i18n.py` supplies English and Russian labels. The start screen hides the sidebar
+  and accepts one directory drop or a click on one of the three most recent archives. Both
+  use the saved-folder opener, including its validation, lock handling and read-only option.
 * Workspace validation, catalog open and close, catalog reads, classification, moves and
   media decoding run on plain Python workers. Qt receives results through the GUI-thread
   dispatcher with a per-tick time budget. Read requests are identified by workspace and
@@ -593,17 +595,23 @@ and as GUI sliders, and re-evaluation after a slider change needs no filesystem 
   Use **Rescan folder** to pick up changes in a saved archive. Folder summaries and ordering
   resolve separately. The icon model holds IDs and names. It loads metadata in 96-row batches
   when the gallery asks for it. Search matches Unicode filenames without regard to case.
+  The media segments and reset action reuse the same query. Each zoom step changes the
+  column count. Only the preferred thumbnail width is saved in local preferences. Changing
+  the grid uses the existing thumbnail cache and keeps selection independent of focus.
 * **Manual review** opens at the item's current position in the Library search, sort and
   filter. It shows a photo preview or starts the media player on demand, with a collapsible
   inspector and the existing keyboard controls. A file action advances after its journal
   result arrives. Undo uses that decision's operation ID. The session totals come from a
   background journal query. Video fallback streams frames through FFmpeg without audio.
-* **Compare groups** shows a filmstrip and a large version of the selected frame. The suggested
+* **Compare groups** shows a filmstrip and a large version of the selected frame. The outline
+  tracks the preview while each badge tracks the decision. Both review views support Z for
+  full resolution and a direct return action on an empty queue. The suggested
   keeper starts marked. Applying a group and reversing its exact journal entries use the
   same background action lane as manual review.
 * **Analysis** runs the existing pipeline and displays selected categories, thumbnails and
   report-only entries. Threshold changes are debounced and reuse stored measurements. The
-  Apply button waits for the report that corresponds to the current selection and thresholds.
+  selected count, byte total and Apply button wait for the report that corresponds to the current
+  selection and thresholds.
 * **Activity** shows recent moves with debounced path search, filters and undo by scope.
   **Settings** exposes archive paths, storage and processing preferences. Root validation
   runs on open. Purge retains the existing explicit local-trash or network-delete confirmation.

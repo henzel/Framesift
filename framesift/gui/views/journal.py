@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
-    QLineEdit,
     QMessageBox,
     QTableView,
     QWidget,
@@ -20,7 +19,7 @@ from framesift.engine.config import CATEGORY_ORDER, LIVE_PHOTOS_CATEGORY
 from framesift.engine.i18n import t
 from framesift.gui.i18n import tr
 from framesift.gui.models.journal import JournalModel
-from framesift.gui.ui import button, label, page
+from framesift.gui.ui import button, label, page, search_field
 from framesift.gui.workspace import GuiWorkspace
 
 
@@ -31,11 +30,7 @@ class JournalView(QWidget):
         self.model = JournalModel(gws, self)
         self._timer = QTimer(self, singleShot=True, interval=190)
         self._timer.timeout.connect(self.reload)
-        self.search = QLineEdit(self)
-        self.search.setProperty("role", "search")
-        self.search.setPlaceholderText(tr("Search path…"))
-        self.search.setAccessibleName(tr("Search path…"))
-        self.search.setClearButtonEnabled(True)
+        self.search = search_field("Search path…", self)
         self.category = QComboBox(self)
         self.category.setAccessibleName(tr("Category"))
         self.category.addItem(tr("All categories"), None)
@@ -53,37 +48,43 @@ class JournalView(QWidget):
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
-        self.table.verticalHeader().setDefaultSectionSize(29)
+        self.table.verticalHeader().setDefaultSectionSize(35)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.table.setWordWrap(False)
+        self.table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.table.horizontalHeader().setMinimumSectionSize(82)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(0, 145)
-        self.table.setColumnWidth(1, 94)
-        self.table.setColumnWidth(2, 117)
-        self.table.setColumnWidth(5, 62)
+        self.table.setColumnWidth(0, 164)
+        self.table.setColumnWidth(1, 153)
+        self.table.setColumnWidth(2, 134)
+        self.table.setColumnWidth(5, 82)
         self.table.verticalHeader().setVisible(False)
-        self.undo_last_btn = button("Undo last", variant="quiet")
-        self.undo_session_btn = button("Undo session", variant="quiet")
-        self.undo_category_btn = button("Undo category", variant="quiet")
+        self.undo_last_btn = button("Undo last", variant="secondary", symbol="undo")
+        self.undo_session_btn = button("Undo session", variant="secondary")
+        self.undo_category_btn = button("Undo category", variant="secondary")
         self.undo_all_btn = button("Undo everything", variant="quiet")
-        self.empty = label(tr("File moves and undo actions appear here."), "notice")
+        self.empty = label("", "context", wrap=True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header = QHBoxLayout()
+        header.addWidget(label(tr("Activity"), "title"), 1)
+        header.addWidget(self.undo_last_btn)
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
         top.addWidget(self.category)
         top.addWidget(self.action)
         bottom = QHBoxLayout()
-        for b in (
-            self.undo_last_btn,
-            self.undo_session_btn,
-            self.undo_category_btn,
-            self.undo_all_btn,
-        ):
-            bottom.addWidget(b)
+        bottom.addWidget(self.undo_session_btn)
+        bottom.addWidget(self.undo_category_btn)
         bottom.addStretch(1)
+        bottom.addWidget(self.undo_all_btn)
         layout = page(self)
-        layout.addWidget(label(tr("Activity"), "title"))
+        layout.addLayout(header)
         layout.addLayout(top)
-        layout.addWidget(self.empty)
+        layout.addWidget(self.empty, 1)
         layout.addWidget(self.table, 1)
         layout.addLayout(bottom)
         self.search.textChanged.connect(lambda _t: self._timer.start())
@@ -94,6 +95,7 @@ class JournalView(QWidget):
         self.undo_category_btn.clicked.connect(lambda: self._undo("category"))
         self.undo_all_btn.clicked.connect(lambda: self._undo("all"))
         self.model.modelReset.connect(self._update_buttons)
+        self.table.selectionModel().currentChanged.connect(self._update_buttons)
         gws.closed.connect(lambda: self.model.replace_rows([]))
         gws.state_changed.connect(self._update_buttons)
         gws.changed.connect(self._schedule_reload)
@@ -112,6 +114,13 @@ class JournalView(QWidget):
             self._timer.start()
 
     def _update_buttons(self) -> None:
+        filtered = (
+            self.search.text().strip() or self.action.currentData() or self.category.currentData()
+        )
+        self.empty.setText(
+            tr("No matching activity." if filtered else "File moves and undo actions appear here.")
+        )
+        self.table.setVisible(bool(self.model.rows))
         self.empty.setVisible(not self.model.rows)
         enabled = self.gws.can_write and bool(self.model.rows)
         for b in (
@@ -121,6 +130,10 @@ class JournalView(QWidget):
             self.undo_all_btn,
         ):
             b.setEnabled(enabled)
+        row = self.table.currentIndex().data(Qt.ItemDataRole.UserRole) or {}
+        self.undo_category_btn.setEnabled(
+            enabled and bool(row.get("category") or self.category.currentData())
+        )
 
     def _undo(self, scope: str) -> None:
         ws = self.gws.ws

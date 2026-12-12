@@ -6,18 +6,18 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QImage, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
-    QLabel,
     QMessageBox,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -28,11 +28,11 @@ from framesift.engine import api
 from framesift.engine.classify import classify
 from framesift.engine.config import CATEGORY_ORDER, ClassifyConfig
 from framesift.engine.i18n import t
-from framesift.engine.plan import Plan
+from framesift.engine.plan import CategoryReport, Plan
 from framesift.gui.i18n import tr
 from framesift.gui.models.catalog_list import catalog_rows, meta_for_thumbnail
 from framesift.gui.models.tree import human_bytes
-from framesift.gui.ui import button, label, page
+from framesift.gui.ui import button, draw_icon, label, page
 from framesift.gui.workers import ThumbKey, thumbnail_key
 from framesift.gui.workspace import GuiWorkspace
 
@@ -60,51 +60,98 @@ def _update_rules(ws: api.Workspace, cfg: ClassifyConfig, *, progress, control) 
     return True
 
 
-class CategoryCard(QGroupBox):
+class ExamplePreview(QWidget):
+    """Keep the original pixels for Retina and adapt to the available row width."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setMinimumWidth(26)
+        self.setContentsMargins(0, 0, 6, 0)
+        self.setFixedHeight(46)
+        self.image = QImage()
+
+    def set_image(self, image: QImage) -> None:
+        self.image = image
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        bounds = self.contentsRect()
+        shape = QPainterPath()
+        shape.addRoundedRect(QRectF(bounds), 6, 6)
+        painter.setClipPath(shape)
+        painter.fillRect(bounds, self.palette().brush(QPalette.ColorRole.Midlight))
+        if self.image.isNull():
+            box = QRectF(0, 0, 18, 18)
+            box.moveCenter(QRectF(bounds).center())
+            draw_icon(painter, box, "library", self.palette().color(QPalette.ColorRole.Mid))
+        else:
+            size = self.image.size().scaled(bounds.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            box = QRectF(0, 0, size.width(), size.height())
+            box.moveCenter(QRectF(bounds).center())
+            painter.drawImage(box, self.image)
+        painter.end()
+
+
+class CategoryCard(QWidget):
     def __init__(self, category: str, parent=None):
         super().__init__(parent)
         self.category = category
-        self.setProperty("role", "section")
-        self.setTitle(t(f"category.{category}"))
-        self.enabled_box = QCheckBox(tr("Select for review"), self)
-        self.enabled_box.setAccessibleName(
-            f"{t(f'category.{category}')} · {tr('Select for review')}"
-        )
+        title = t(f"category.{category}")
+        self.enabled_box = QCheckBox(title, self)
+        font = self.enabled_box.font()
+        font.setWeight(QFont.Weight.DemiBold)
+        self.enabled_box.setFont(font)
+        self.enabled_box.setAccessibleName(f"{title} · {tr('Select for review')}")
         self.enabled_box.setChecked(True)
-        self.count_label = label("0", "section")
         self.summary = label("", "caption")
-        top = QHBoxLayout()
-        top.addWidget(self.count_label)
-        top.addWidget(self.summary, 1)
-        top.addWidget(self.enabled_box)
+        self.summary.setMinimumWidth(210)
+        self.summary.setContentsMargins(21, 0, 0, 0)
+        details = QVBoxLayout()
+        details.setSpacing(2)
+        details.addWidget(self.enabled_box)
+        details.addWidget(self.summary)
+
+        self.count_label = label("0", "section")
+        self.size_label = label("", "caption")
+        stats = QVBoxLayout()
+        stats.setSpacing(1)
+        stats.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignRight)
+        stats.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignRight)
 
         self.examples = QWidget(self)
+        self.examples.setMaximumWidth(EXAMPLE_COLUMNS * 74)
         self.grid = QGridLayout(self.examples)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(6)
-        self.grid.setColumnStretch(EXAMPLE_COLUMNS, 1)
-        self._labels: list[QLabel] = []
-        layout = QVBoxLayout(self)
-        layout.setSpacing(8)
-        layout.addLayout(top)
-        layout.addWidget(self.examples)
-        self.thumbs: dict[int, QLabel] = {}
+        self.grid.setVerticalSpacing(6)
+        self.grid.setHorizontalSpacing(0)
+        for col in range(EXAMPLE_COLUMNS):
+            self.grid.setColumnStretch(col, 1)
+            self.grid.setColumnMinimumWidth(col, 26)
+        self._labels: list[ExamplePreview] = []
+        self.thumbs: dict[int, ExamplePreview] = {}
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 10, 0, 10)
+        layout.setSpacing(16)
+        layout.addLayout(details, 2)
+        layout.addWidget(self.examples, 3)
+        layout.addLayout(stats, 1)
+        layout.setAlignment(details, Qt.AlignmentFlag.AlignVCenter)
+        layout.setAlignment(stats, Qt.AlignmentFlag.AlignVCenter)
 
-    def set_report(self, report: Any) -> None:
+    def set_report(self, report: CategoryReport) -> None:
         self.count_label.setText(f"{report.count:,}")
-        self.summary.setText(
-            f"{human_bytes(report.bytes)}  ·  {t(f'confidence.{report.confidence}')}"
-        )
+        self.size_label.setText(human_bytes(report.bytes))
+        self.summary.setText(f"{tr('Confidence')} · {t(f'confidence.{report.confidence}')}")
         for i in range(len(self._labels), min(len(report.examples), EXAMPLES)):
-            image = QLabel(self.examples)
-            image.setFixedSize(75, 58)
-            image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            image.setStyleSheet("background: palette(midlight); border-radius: 5px;")
+            image = ExamplePreview(self.examples)
             self.grid.addWidget(image, i // EXAMPLE_COLUMNS, i % EXAMPLE_COLUMNS)
             self._labels.append(image)
         self.thumbs.clear()
         for image in self._labels:
-            image.clear()
+            image.set_image(QImage())
             image.hide()
         for image, ex in zip(self._labels, report.examples, strict=False):
             image.setToolTip(ex.rel_path + "\n" + ex.reason)
@@ -128,16 +175,20 @@ class AutoView(QWidget):
         self._rules_timer = QTimer(self, singleShot=True, interval=250)
         self._rules_timer.timeout.connect(self._recompute_now)
 
-        self.scan_btn = button("Rescan folder", variant="quiet")
+        self.scan_btn = button("", variant="quiet", symbol="refresh")
+        self.scan_btn.setToolTip(tr("Rescan folder"))
+        self.scan_btn.setAccessibleName(tr("Rescan folder"))
         self.run_btn = button("Run analysis", variant="primary")
         self.apply_btn = button("Move selected", variant="primary")
         self.live_btn = button("Move Live Photo videos…", variant="quiet")
-        self.groups_btn = button("Compare groups", variant="quiet")
+        self.groups_btn = button("Compare groups", variant="quiet", symbol="compare")
         self.pause_btn = button("Pause", variant="quiet")
         self.cancel_btn = button("Cancel", variant="quiet")
-        self.options_btn = button("Analysis options", variant="quiet")
+        self.options_btn = button("Analysis options", variant="quiet", symbol="settings")
         self.options_btn.setCheckable(True)
         self.progress_label = label("", "context", wrap=True)
+        self.progress_label.hide()
+        self.selected_label = label("", "context", wrap=True)
         self.empty = label(
             tr("Run an analysis to find photos and videos worth reviewing."), "notice", wrap=True
         )
@@ -147,46 +198,58 @@ class AutoView(QWidget):
         cards_widget.setObjectName("scrollContent")
         self.cards_layout = QVBoxLayout(cards_widget)
         self.cards_layout.setContentsMargins(0, 0, 8, 5)
-        self.cards_layout.setSpacing(10)
-        self.cards_layout.addWidget(self.empty)
+        self.cards_layout.setSpacing(12)
         self.cards_layout.addWidget(self.options)
         self.options.hide()
+        self.cards_layout.addWidget(self.empty)
+        self.results = QWidget(cards_widget)
+        self.results.setObjectName("inspector")
+        results_layout = QVBoxLayout(self.results)
+        results_layout.setContentsMargins(16, 2, 16, 2)
+        results_layout.setSpacing(0)
         for category in CATEGORY_ORDER:
-            card = CategoryCard(category, cards_widget)
+            if self.cards:
+                separator = QFrame(self.results)
+                separator.setProperty("role", "divider")
+                separator.setFixedHeight(1)
+                results_layout.addWidget(separator)
+            card = CategoryCard(category, self.results)
             self.cards[category] = card
-            self.cards_layout.addWidget(card)
-            card.hide()
+            results_layout.addWidget(card)
+        self.cards_layout.addWidget(self.results)
+        self.results.hide()
         self.report_only = label("", "context", wrap=True)
         self.cards_layout.addWidget(self.report_only)
         self.videos_btn = button("Largest videos", variant="quiet")
         self.videos_btn.setCheckable(True)
         self.videos = label("", "caption", wrap=True)
+        self.videos.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.videos.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.videos_btn.toggled.connect(self.videos.setVisible)
         self.cards_layout.addWidget(self.videos_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.cards_layout.addWidget(self.videos)
         self.cards_layout.addWidget(self.live_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.cards_layout.addStretch(1)
-        report = QScrollArea(self)
-        report.setProperty("role", "flat")
-        report.setWidgetResizable(True)
-        report.setWidget(cards_widget)
+        self.report = QScrollArea(self)
+        self.report.setProperty("role", "flat")
+        self.report.setWidgetResizable(True)
+        self.report.setWidget(cards_widget)
 
         header = QHBoxLayout()
         header.addWidget(label(tr("Analysis"), "title"), 1)
+        header.addWidget(self.scan_btn)
         header.addWidget(self.options_btn)
         header.addWidget(self.run_btn)
         footer = QHBoxLayout()
-        footer.addWidget(self.scan_btn)
         footer.addWidget(self.pause_btn)
         footer.addWidget(self.cancel_btn)
-        footer.addStretch(1)
+        footer.addWidget(self.selected_label, 1)
         footer.addWidget(self.groups_btn)
         footer.addWidget(self.apply_btn)
         layout = page(self)
         layout.addLayout(header)
         layout.addWidget(self.progress_label)
-        layout.addWidget(report, 1)
+        layout.addWidget(self.report, 1)
         layout.addLayout(footer)
 
         self.scan_btn.clicked.connect(lambda: self.gws.scan())
@@ -196,7 +259,7 @@ class AutoView(QWidget):
         self.groups_btn.clicked.connect(self.open_groups)
         self.pause_btn.clicked.connect(self.toggle_pause)
         self.cancel_btn.clicked.connect(self.cancel)
-        self.options_btn.toggled.connect(self.options.setVisible)
+        self.options_btn.toggled.connect(self._show_options)
         for w in (
             self.short_video,
             self.similar_window,
@@ -217,7 +280,12 @@ class AutoView(QWidget):
         gws.thumb_loader.signals.ready.connect(self._thumb_ready)
         self._update_buttons()
 
-    def _make_options(self) -> QGroupBox:
+    def _show_options(self, visible: bool) -> None:
+        self.options.setVisible(visible)
+        if visible:
+            self.report.verticalScrollBar().setValue(0)
+
+    def _make_options(self) -> QWidget:
         self.short_video = QDoubleSpinBox(self)
         self.short_video.setRange(0.5, 60.0)
         self.short_video.setSingleStep(0.5)
@@ -239,8 +307,15 @@ class AutoView(QWidget):
         self.workers = QSpinBox(self)
         self.workers.setRange(0, 64)
         self.workers.setSpecialValueText(tr("Automatic workers"))
-        form = QFormLayout()
-        form.setVerticalSpacing(8)
+        options = QWidget(self)
+        options.setObjectName("inspector")
+        form = QFormLayout(options)
+        form.setContentsMargins(16, 14, 16, 14)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(10)
+        form.addRow(label(tr("Analysis options"), "section"))
         form.addRow(tr("Short video threshold (s)"), self.short_video)
         form.addRow(tr("Similar window (s)"), self.similar_window)
         dist = QHBoxLayout()
@@ -252,9 +327,6 @@ class AutoView(QWidget):
         form.addRow("", self.move_aae)
         form.addRow(tr("Worker processes"), self.workers)
         form.addRow("", self.low_priority)
-        options = QGroupBox(tr("Analysis options"), self)
-        options.setProperty("role", "section")
-        options.setLayout(form)
         return options
 
     def config(self) -> ClassifyConfig:
@@ -290,12 +362,11 @@ class AutoView(QWidget):
         self._edited = self._initialized = self._loading = False
         self.plan = None
         self._example_keys.clear()
-        self.progress_label.clear()
+        self._set_progress("")
         self.report_only.clear()
         self.videos.clear()
         self.empty.show()
-        for card in self.cards.values():
-            card.hide()
+        self.results.hide()
         self._update_buttons()
 
     def activate(self) -> None:
@@ -331,14 +402,13 @@ class AutoView(QWidget):
             self.load_config(cfg)
             self._initialized = True
             if interrupted and not self.gws.read_only:
-                self.progress_label.setText(tr("Resume unfinished job?"))
+                self._set_progress(tr("Resume unfinished job?"))
         have_results = self.plan.run_id is not None
         self.empty.setVisible(not have_results)
+        self.results.setVisible(have_results)
         self._example_keys.clear()
         for report in self.plan.categories:
-            card = self.cards[report.category]
-            card.setVisible(have_results)
-            card.set_report(report)
+            self.cards[report.category].set_report(report)
         for row in rows.values():
             self._example_keys[row["id"]] = thumbnail_key(row)
             self.gws.thumb_loader.request(
@@ -378,7 +448,10 @@ class AutoView(QWidget):
     def _plan_failed(self, message: str) -> None:
         self._loading = self._initialized = False
         self.plan = None
-        self.progress_label.setText(message)
+        self.results.hide()
+        self.report_only.hide()
+        self.empty.hide()
+        self._set_progress(message)
         self._update_buttons()
 
     def _thumb_ready(self, key: ThumbKey, image: QImage) -> None:
@@ -388,13 +461,7 @@ class AutoView(QWidget):
         for card in self.cards.values():
             target = card.thumbs.get(fid)
             if target is not None:
-                target.setPixmap(
-                    QPixmap.fromImage(image).scaled(
-                        target.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
+                target.set_image(image)
 
     def recompute(self, *_args: Any) -> None:
         if self._loading or not self._initialized or not self.gws.is_open or self.gws.read_only:
@@ -418,7 +485,7 @@ class AutoView(QWidget):
         self._rules_timer.stop()
         self._edited = False
         if self.gws.classify(self.config()) is not None:
-            self.progress_label.setText(tr("Analyzing media"))
+            self._set_progress(tr("Analyzing media"))
 
     def apply(self) -> None:
         ws, plan = self.gws.ws, self.plan
@@ -486,6 +553,23 @@ class AutoView(QWidget):
     def _update_buttons(self) -> None:
         writable = self.gws.can_write and self._initialized and not self._loading
         plan = self.plan
+        have_results = plan is not None and plan.run_id is not None
+        variant = "secondary" if have_results else "primary"
+        if self.run_btn.property("variant") != variant:
+            self.run_btn.setProperty("variant", variant)
+            self.run_btn.style().unpolish(self.run_btn)
+            self.run_btn.style().polish(self.run_btn)
+        self.apply_btn.setVisible(have_results)
+        self.groups_btn.setVisible(have_results)
+        if plan and have_results and not (self._edited or self._loading or self.gws.busy):
+            totals = plan.totals
+            self.selected_label.setText(
+                tr("{n} selected", n=f"{totals['candidates']:,}")
+                + "  ·  "
+                + human_bytes(totals["bytes"])
+            )
+        else:
+            self.selected_label.clear()
         self.run_btn.setEnabled(writable)
         self.scan_btn.setEnabled(self.gws.can_write)
         self.apply_btn.setEnabled(
@@ -521,27 +605,31 @@ class AutoView(QWidget):
         ):
             self._rules_timer.start()
 
+    def _set_progress(self, message: str) -> None:
+        self.progress_label.setText(message)
+        self.progress_label.setVisible(bool(message))
+
     def on_progress(self, kind: str, _data: dict) -> None:
         if kind == "recompute":
-            self.progress_label.setText(tr("Updating suggestions"))
+            self._set_progress(tr("Updating suggestions"))
 
     def on_finished(self, kind: str, result: Any) -> None:
         if kind == "apply" and result is not None:
-            self.progress_label.setText(
+            self._set_progress(
                 tr(
                     "Moved {items} item(s) ({size}) to Review.",
                     items=result.items,
                     size=human_bytes(result.bytes),
                 )
             )
-        elif kind == "recompute":
-            self.progress_label.clear()
+        elif kind == "recompute" or (kind == "scan" and result is not None):
+            self._set_progress("")
         elif kind in ANALYSIS_JOBS:
-            self.progress_label.setText(tr("Done") if result is not None else tr("Cancelled"))
+            self._set_progress(tr("Done") if result is not None else tr("Cancelled"))
         self.refresh_plan()
 
     def on_failed(self, _kind: str, message: str) -> None:
-        self.progress_label.setText(message)
+        self._set_progress(message)
         self.refresh_plan()
 
     def _refresh_after_action(self, _tag: Any, _payload: Any) -> None:

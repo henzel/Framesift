@@ -6,18 +6,18 @@ import json
 import sys
 from collections import OrderedDict
 from functools import partial
+from math import ceil
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
-    QLabel,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -27,11 +27,12 @@ from framesift.engine.catalog import Catalog
 from framesift.engine.i18n import reason_text, t
 from framesift.engine.journal import undo_ops
 from framesift.gui.i18n import tr
+from framesift.gui.media.controls import EmptyReview, review_button
 from framesift.gui.media.image_view import ImageView
 from framesift.gui.media.video_view import VideoView
 from framesift.gui.models.catalog_list import ListQuery, catalog_rows
 from framesift.gui.models.tree import human_bytes
-from framesift.gui.ui import button, label, page
+from framesift.gui.ui import elided_label, label, page
 from framesift.gui.workspace import GuiWorkspace, workspace_counters
 
 FIT_SIDE = 1920
@@ -41,24 +42,42 @@ IMAGE_BUDGET = 56 * 1024 * 1024
 IS_MAC = sys.platform == "darwin"
 
 
+class MetadataValue(QTextEdit):
+    """A selectable value that wraps even when a file path contains no spaces."""
+
+    def __init__(self):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setStyleSheet("background: transparent; border: 0;")
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(0)
+        self.document().documentLayout().documentSizeChanged.connect(self._grow)
+
+    def _grow(self, size: QSizeF) -> None:
+        self.setFixedHeight(ceil(size.height()))
+
+
 class InfoPanel(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setProperty("role", "flat")
-        self.setFixedWidth(246)
+        self.setFixedWidth(236)
         inner = QWidget()
         inner.setObjectName("inspector")
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.addWidget(label(tr("File details"), "section"))
         self.form = QFormLayout()
-        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        self.form.setVerticalSpacing(2)
         layout.addLayout(self.form)
         layout.addStretch(1)
-        self.form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         self.setWidget(inner)
-        self.labels: dict[str, QLabel] = {}
+        self.labels: dict[str, MetadataValue] = {}
         for key in (
             "Name",
             "Path",
@@ -75,10 +94,11 @@ class InfoPanel(QScrollArea):
             "Live Photo",
             "Reviewed",
         ):
-            lab = label(wrap=True)
-            lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.labels[key] = lab
-            self.form.addRow(label(tr(key), "caption"), lab)
+            caption = label(tr(key), "caption")
+            caption.setContentsMargins(0, 9, 0, 0)
+            value = self.labels[key] = MetadataValue()
+            value.setAccessibleName(tr(key))
+            self.form.addRow(caption, value)
 
     def set_item(
         self,
@@ -88,7 +108,7 @@ class InfoPanel(QScrollArea):
         edited_of_name: str | None,
     ) -> None:
         L = self.labels
-        L["Name"].setText(
+        L["Name"].setPlainText(
             row["name"]
             + (
                 f"  ({tr('Edited version of {name}', name=edited_of_name)})"
@@ -99,35 +119,35 @@ class InfoPanel(QScrollArea):
         location = tr(
             {"source": "Source", "review": "Candidates", "delete": "To delete"}[row["root"]]
         )
-        L["Path"].setText(f"{location} / {row['rel_path']}")
-        L["Original location"].setText(row.get("origin_rel_path") or "")
-        L["Date taken"].setText(
+        L["Path"].setPlainText(f"{location} / {row['rel_path']}")
+        L["Original location"].setPlainText(row.get("origin_rel_path") or "")
+        L["Date taken"].setPlainText(
             (meta.get("date_taken") or "").replace("T", " ")
             + (f"  [{meta.get('date_source')}]" if meta.get("date_source") else "")
         )
-        L["Size"].setText(human_bytes(row["size"]))
+        L["Size"].setPlainText(human_bytes(row["size"]))
         w, h = meta.get("width"), meta.get("height")
-        L["Resolution"].setText(f"{w}×{h}" if w and h else "")
-        L["Camera"].setText(" ".join(x for x in (meta.get("make"), meta.get("model")) if x))
+        L["Resolution"].setPlainText(f"{w}×{h}" if w and h else "")
+        L["Camera"].setPlainText(" ".join(x for x in (meta.get("make"), meta.get("model")) if x))
         dur = meta.get("duration_ms")
-        L["Duration"].setText(f"{dur / 1000:.1f} s" if dur else "")
-        L["Codec"].setText(meta.get("codec") or "")
+        L["Duration"].setPlainText(f"{dur / 1000:.1f} s" if dur else "")
+        L["Codec"].setPlainText(meta.get("codec") or "")
         if candidate:
-            L["Category"].setText(t(f"category.{candidate['category']}"))
-            L["Reason"].setText(
+            L["Category"].setPlainText(t(f"category.{candidate['category']}"))
+            L["Reason"].setPlainText(
                 reason_text(
                     candidate["reason_key"], json.loads(candidate.get("reason_params") or "{}")
                 )
             )
-            L["Confidence"].setText(t(f"confidence.{candidate['confidence']}"))
+            L["Confidence"].setPlainText(t(f"confidence.{candidate['confidence']}"))
         else:
-            L["Category"].setText("")
-            L["Reason"].setText("")
-            L["Confidence"].setText("")
-        L["Live Photo"].setText("✓" if row.get("live_count") else "")
-        L["Reviewed"].setText("✓" if row.get("reviewed_at") else "")
+            L["Category"].setPlainText("")
+            L["Reason"].setPlainText("")
+            L["Confidence"].setPlainText("")
+        L["Live Photo"].setPlainText("✓" if row.get("live_count") else "")
+        L["Reviewed"].setPlainText("✓" if row.get("reviewed_at") else "")
         for value in L.values():
-            self.form.setRowVisible(value, bool(value.text()))
+            self.form.setRowVisible(value, not value.document().isEmpty())
 
 
 def _review_rows(catalog: Catalog, ids: list[int], query: ListQuery) -> dict[int, dict[str, Any]]:
@@ -205,40 +225,46 @@ class ReviewView(QWidget):
         self.message.setStyleSheet("background: #111214; color: #d7dce5; padding: 24px;")
         self.stack = QStackedWidget(self)
         self.stack.setObjectName("reviewCanvas")
+        self.stack.setContentsMargins(6, 6, 6, 6)
         self.stack.addWidget(self.image_view)
         self.stack.addWidget(self.video_view)
         self.stack.addWidget(self.message)
         self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.empty = EmptyReview("Back to Library", "library")
+        self.empty.action.clicked.connect(self.leave)
         self.info = InfoPanel(self)
         self.info.hide()
         self._show_info = False
 
-        self.title = label(tr("Manual review"), "title")
-        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.title = elided_label(tr("Manual review"), "title")
         self.context = label("", "context")
-        self.status_label = label("", "caption")
-        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.status_label = elided_label("", "caption")
         self.feedback = label("", "error", wrap=True)
         self.feedback.hide()
-        self.buttons: dict[str, QPushButton] = {}
-        commands = {
-            "keep": ("Keep", "Keep (→)", "primary", self.act_keep),
-            "delete": ("Move to Delete", "Delete (←)", "danger", self.act_delete),
-            "skip": ("Skip", "Skip (↓)", "quiet", self.act_skip),
-            "undo": ("Undo", "Undo (⌘Z)" if IS_MAC else "Undo (Ctrl+Z)", "quiet", self.act_undo),
-            "play": ("Play / Pause", "Play/Pause (Space)", "quiet", self.video_view.toggle_pause),
-            "mute": ("Sound", "Mute (M)", "quiet", self.video_view.toggle_mute),
-            "zoom": ("Zoom", "Zoom (Z)", "quiet", self.image_view.toggle_zoom),
-            "live": ("Live Photo", "Live (hold L)", "quiet", None),
-            "info": ("Info", "Info (I)", "quiet", self.toggle_info),
-            "back": ("Back to Library", "Back (Esc)", "quiet", self.leave),
+        self.buttons = {
+            "keep": review_button("Keep", "Keep (→)", variant="primary", key="→"),
+            "delete": review_button("Move to Delete", "Delete (←)", variant="danger", key="←"),
+            "skip": review_button("Skip", "Skip (↓)", key="↓"),
+            "undo": review_button(
+                "Undo", "Undo (⌘Z)" if IS_MAC else "Undo (Ctrl+Z)", symbol="undo"
+            ),
+            "play": review_button("Play / Pause", "Play/Pause (Space)"),
+            "mute": review_button("Sound", "Mute (M)"),
+            "zoom": review_button("Zoom", "Zoom (Z)", symbol="zoom"),
+            "live": review_button("Live Photo", "Live (hold L)"),
+            "info": review_button("Info", "Info (I)", symbol="info"),
+            "back": review_button("Back to Library", "Back (Esc)", symbol="back"),
         }
-        for key, (name, hint, variant, action) in commands.items():
-            widget = self.buttons[key] = button(name, variant=variant)
-            widget.setToolTip(tr(hint))
-            widget.setAccessibleDescription(tr(hint))
-            if action is not None:
-                widget.clicked.connect(action)
+        self.buttons["keep"].clicked.connect(self.act_keep)
+        self.buttons["delete"].clicked.connect(self.act_delete)
+        self.buttons["skip"].clicked.connect(self.act_skip)
+        self.buttons["undo"].clicked.connect(self.act_undo)
+        self.buttons["play"].clicked.connect(self.video_view.toggle_pause)
+        self.buttons["mute"].clicked.connect(self.video_view.toggle_mute)
+        self.buttons["zoom"].clicked.connect(self.image_view.toggle_zoom)
+        self.buttons["zoom"].setCheckable(True)
+        self.buttons["back"].clicked.connect(self.leave)
+        self.buttons["info"].clicked.connect(self.toggle_info)
         self.buttons["info"].setCheckable(True)
         self.buttons["live"].pressed.connect(self.live_start)
         self.buttons["live"].released.connect(self.live_stop)
@@ -248,16 +274,21 @@ class ReviewView(QWidget):
         identity.addWidget(self.title)
         identity.addWidget(self.context)
         header = QHBoxLayout()
+        header.setSpacing(6)
+        header.addWidget(self.buttons["back"])
         header.addLayout(identity, 1)
-        for key in ("back", "zoom", "play", "mute", "live", "info"):
+        for key in ("play", "mute", "live", "zoom", "info"):
             header.addWidget(self.buttons[key])
         center = QHBoxLayout()
         center.setSpacing(12)
+        center.addWidget(self.empty, 1)
         center.addWidget(self.stack, 1)
         center.addWidget(self.info)
         footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addWidget(self.buttons["undo"])
         footer.addWidget(self.status_label, 1)
-        for key in ("undo", "skip", "delete", "keep"):
+        for key in ("delete", "skip", "keep"):
             footer.addWidget(self.buttons[key])
         layout = page(self)
         layout.addLayout(header)
@@ -340,12 +371,11 @@ class ReviewView(QWidget):
         if fid is None or not self.gws.is_open:
             self.title.setText(tr("Manual review"))
             self.context.clear()
-            self.message.setText(
+            self.empty.message.setText(
                 tr("All items reviewed. Enable “Show reviewed” to see them again.")
                 if self.query.root == "source" and not self.query.show_reviewed
                 else tr("Choose an item in the Library to start reviewing.")
             )
-            self.stack.setCurrentWidget(self.message)
             self._update_buttons()
             return
 
@@ -678,6 +708,12 @@ class ReviewView(QWidget):
     def _update_buttons(self) -> None:
         row = self.current_row
         has = row is not None
+        empty = self.current_id is None or not self.gws.is_open
+        self.empty.setVisible(empty)
+        self.stack.setVisible(not empty)
+        for key in ("back", "info", "delete", "skip", "keep"):
+            self.buttons[key].setVisible(not empty)
+        self.buttons["undo"].setVisible(not empty or bool(self.undo_stack))
         ready = self.gws.can_write and not self._pending
         video = has and row["kind"] == "video"
         for key in ("play", "mute"):
@@ -704,7 +740,7 @@ class ReviewView(QWidget):
         elif key == Qt.Key.Key_Z and ctrl:
             self.act_undo()
         elif key == Qt.Key.Key_Z:
-            self.image_view.toggle_zoom()
+            self.buttons["zoom"].click()
         elif key == Qt.Key.Key_Space:
             self.video_view.toggle_pause()
         elif key == Qt.Key.Key_M:

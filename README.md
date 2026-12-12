@@ -71,14 +71,16 @@ Downloads are on the [Releases](https://github.com/henzel/framesift/releases) pa
 
 ## Quick start
 
-1. Open a folder from **Library** or use `⌘O` (`Ctrl+O` on Windows/Linux). A new archive scans in
+1. Drop one folder onto the [start screen](docs/screenshots/welcome.png), click **Choose Folder…**,
+   or press `⌘O` (`Ctrl+O` on Windows/Linux). The three most recent archives are available here.
+   A new archive scans in
    the background and fills the Library as files are found. When you reopen a scanned archive,
    Framesift loads the saved catalog. Use **Rescan folder** next to search to pick up changes on disk.
 2. In **Settings** you can change which folders are used for Candidates and To delete. The defaults
    are `<Source>/_framesift_review` and `<Source>/_framesift_delete`. Framesift excludes both from the
    source scan and warns if the folders are on different volumes.
-3. Open **Analysis** and click **Run analysis**. Review the report, choose categories and click
-   **Move selected**. **Analysis options** contains thresholds. Candidates land in
+3. Open **Analysis** and click **Run analysis**. Choose categories in the [report](docs/screenshots/auto.png)
+   and check the item count and total size before clicking **Move selected**. **Analysis options** contains thresholds. Candidates land in
    `<Review>/<category>/<original relative path>`. Similar shots land in `<Review>/similar/<group>/`.
 4. Open **Candidates** in the sidebar and double-click the first photo you want to review.
    `→` restores it to its original location and `←` moves it to To delete. Use **Compare groups**
@@ -102,12 +104,19 @@ Manual mode:
 | `I` | show or hide the info panel |
 | `Esc` | back to the browser |
 
-Group mode: `←`/`→` select a frame, `K` toggle "keep", `Enter` apply (marked frames stay, the
+[Compare groups](docs/screenshots/groups.png) uses `←`/`→` to select a frame and `Z` to switch
+between fit and 100%. The outline shows the current frame. The check and trash symbols show
+the decision for each frame. Press `K` to toggle "keep" or `Enter` to apply (marked frames stay, the
 rest go to To-delete), `↓` skip the group, `Ctrl/Cmd+Z` undo. The best frame is pre-marked.
 
-Library: use `⌘F` (`Ctrl+F`) to search filenames. Click, `Shift`, `Ctrl/Cmd` and rubber-band
+Use `⌘1` through `⌘5` to switch between the five sidebar sections and `⌘⌥S` to toggle the
+sidebar. On Windows/Linux use `Ctrl` and `Alt`. The slider in the lower right of the Library
+adjusts thumbnail size. Framesift remembers the size locally.
+
+Use `⌘F` (`Ctrl+F`) to search filenames or paths in [Activity](docs/screenshots/journal.png).
+Click, `Shift`, `Ctrl/Cmd` and rubber-band
 selection work with **Keep**, **Move to Delete** and **Restore**. Double-click, `Enter` or
-`Space` opens manual review at the selected item with the current search, sort and filter.
+`Space` opens [manual review](docs/screenshots/review.png) at the selected item with the current search, sort and filter.
 
 ## The automatic categories
 
