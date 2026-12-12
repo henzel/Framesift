@@ -1,39 +1,136 @@
-# Framesift
+<h1 align="center"><img src="framesift/gui/resources/framesift.png" width="72" alt=""><br>Framesift</h1>
 
-**Sort a huge photo and video archive without losing anything.**
-Framesift is a free, open-source desktop app (macOS, Windows, Linux) plus a command-line tool
-for the hundreds of gigabytes of old phone exports that nobody dares to touch. It never deletes
-or modifies a file on its own: every action is a move, every move is journaled, and every move
-can be undone.
+<p align="center">
+  <strong>Find duplicate photos and pick the best shot from a burst.</strong><br>
+  Sort photos and videos on your computer. Undo moves even after a restart.
+</p>
 
-[Русская версия](README.ru.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
+<p align="center">
+  <a href="https://github.com/henzel/Framesift/releases/latest"><strong>Download Framesift</strong></a> ·
+  <a href="#quick-start">Quick&nbsp;start</a> ·
+  <a href="#running-on-a-nas-docker">NAS&nbsp;&amp;&nbsp;Docker</a> ·
+  <a href="README.ru.md">По-русски</a>
+</p>
 
-![Folder browser](docs/screenshots/browser.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/browser-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/browser.webp">
+  <img src="docs/screenshots/browser.webp" alt="Framesift Library showing an Iceland road trip, with folders, photo and video filters, and a Live Photo">
+</picture>
 
-## What it does
+Framesift is free and open source for **macOS, Windows and Linux**. Open a folder of phone
+exports on your computer, an external drive or a NAS. Framesift analyzes the files locally
+and shows what it found before you move anything.
 
-You point Framesift at three folders:
+## Picking the keepers
 
-| Folder | Purpose |
+In this demo album, six photos were copied into a shared folder under new names. Framesift
+recognizes them by content. The six puffin shots below look almost identical, but the files
+differ. Framesift groups them as a burst and marks the sharpest frame to keep.
+
+<details>
+<summary>See the analysis report for all 40 items</summary>
+
+![The report lists six exact copies, five extra shots in the burst, and examples of other categories](docs/screenshots/auto.webp)
+
+</details>
+
+![The same puffin in six frames, with one marked to keep and five pending review](docs/screenshots/groups.webp)
+
+Use `←` and `→` to compare frames, `Z` to check focus at full size and `K` to keep another
+favorite. Press `Enter` to apply your choices. The rest wait in **To delete** until you
+explicitly empty it.
+
+## Review at your own pace
+
+Double-click any photo to start with that frame. Press `→` to keep it, `←` to set it aside for
+deletion, or `↓` to come back later. Open the info panel with `I` to see the date, camera
+and file location.
+
+![Manual review with a landscape preview, camera details and keyboard controls](docs/screenshots/review.webp)
+
+Changed your mind? Press `⌘Z` or `Ctrl+Z` to undo a decision. **Activity** records where each
+file came from so you can also undo a whole session later.
+
+<details>
+<summary>See the move history for the same trip</summary>
+
+![Activity showing the original and new paths for each decision, with undo controls](docs/screenshots/journal.webp)
+
+</details>
+
+## Install
+
+Choose your build from the [latest release](https://github.com/henzel/Framesift/releases/latest).
+
+| System | Filename ends in | First launch |
+|---|---|---|
+| macOS 14.4+ · Apple silicon | `macos-arm64.dmg` | Drag Framesift into Applications |
+| macOS 14.4+ · Intel | `macos-x86_64.dmg` | Drag Framesift into Applications |
+| Windows 10/11 · x64 | `windows-x64.zip` | Extract the whole folder and open `framesift-gui.exe` |
+| Linux · x86-64 | `linux-x86_64.AppImage` | Run `chmod +x Framesift-*.AppImage`, then open the AppImage |
+
+<details>
+<summary>First launch of an unsigned build</summary>
+
+Download only from this project's releases. If macOS cannot verify the app, click **Done**,
+then open **System Settings → Privacy & Security** and select **Open Anyway** beside Framesift.
+On Windows, SmartScreen may show **More info → Run anyway**. Check the source before proceeding.
+
+</details>
+
+<details>
+<summary>Command-line tools and installation from source</summary>
+
+On Windows the CLI is `framesift.exe` in the same folder. On Linux use
+`./Framesift-*.AppImage cli …`. On macOS use `/Applications/Framesift.app/Contents/MacOS/framesift`.
+
+With Python 3.12, install from source in a virtual environment and start the GUI.
+
+```bash
+pip install "framesift[gui] @ git+https://github.com/henzel/Framesift"
+framesift-gui
+```
+
+Install `ffmpeg` for video thumbnails and playback fallback, and optionally `exiftool` for
+RAW previews. The desktop packages already include these tools.
+
+</details>
+
+### Update the desktop app
+
+In builds with the updater, open **Settings → Check for updates**. Choose **Update and restart**
+to download a newer stable release, or **Later** to keep working. You can cancel the download.
+Framesift checks the size and SHA-256, tests the new build and reopens it with your settings intact.
+
+Finish any archive operation first. The installation folder must be writable. Launch the Mac app
+from Applications, keep the Windows folder together, or run the Linux AppImage. Source installs
+can check for releases and open the downloads page. **The original v0.3.0 downloads and earlier
+versions predate the updater.** Install a build with the button once to enable future in-app updates.
+
+## Quick start
+
+1. **Open a folder.** Drop it onto the [start screen](docs/screenshots/welcome.webp), click
+   **Choose Folder…** or press `⌘O` / `Ctrl+O`. The library fills in as Framesift scans.
+   Reopening a folder loads its saved catalog. Use **Rescan folder** for changes on disk.
+2. **Choose where files go.** Settings lets you change the two folders below. Framesift skips
+   both when scanning and warns if the folders are on different drives.
+3. **Run analysis.** Check the previews, counts and sizes in the [report](docs/screenshots/auto.webp).
+   Adjust thresholds in **Analysis options**. Click **Move selected** only for categories you want to review.
+4. **Review the candidates.** Open a frame in **Candidates** or use **Compare groups** for
+   duplicates and bursts. Keeping a candidate returns it to its original location.
+5. **Empty To delete only when ready.** Check the [move history](docs/screenshots/journal.webp)
+   first. Emptying the folder in Settings is the only step you cannot undo in Framesift.
+
+| Folder | What goes there |
 |---|---|
-| **Source** | where the photos and videos live (subfolders optional) |
-| **Review** | where the automatic mode stages junk candidates, sorted by category |
-| **To delete** | where everything you decided to delete waits until you empty it |
+| **Source** | Your original photos and videos, optionally including subfolders |
+| **Candidates** · `_framesift_review` | Selected files grouped by category and original path, or by burst under `similar/` |
+| **To delete** · `_framesift_delete` | Files you set aside for deletion, still recoverable in Framesift |
 
-and work in two modes:
-
-* **Manual** — one item at a time: `→` keep, `←` to delete, `↓` decide later, `Ctrl/Cmd+Z` undo.
-* **Automatic** — local analysis finds duplicates, screenshots, screen recordings, short videos,
-  media without camera data, junk files, blurry or dark frames and bursts of similar shots, shows
-  you a dry-run report, and moves only the categories you confirm into the Review folder. You
-  then look through them manually, or by group for duplicates and similar shots.
-
-Plus a folder browser for the three folders, a journal of every move, and one explicit
-"Empty the Delete folder" button that is the only thing that ever deletes anything.
-
-Framesift understands iPhone archives: HEIC, Live Photos (photo + MOV stay together), `.AAE`
-edit sidecars, edited copies (`IMG_E1234`), HEVC video, and the quirks of Cyrillic and
-NFD/NFC file names on macOS and SMB shares.
+Framesift reads HEIC and HEVC, keeps Live Photos with their MOV companions by default, and
+recognizes `.AAE` edits and edited copies like `IMG_E1234`. It handles Cyrillic filenames and
+Unicode normalization on macOS and SMB shares.
 
 ## Safety rules
 
@@ -49,57 +146,6 @@ NFD/NFC file names on macOS and SMB shares.
 * Only **Empty the Delete folder** deletes files: to the system trash on local disks, and with an
   explicit "this is permanent" warning on network volumes (a NAS recycle bin or snapshots may
   still keep the data).
-
-## Install
-
-Downloads are on the [Releases](https://github.com/henzel/framesift/releases) page.
-
-* **macOS 14.4 or later** (Apple Silicon and Intel builds): open the `.dmg` and drag Framesift to Applications.
-  The build is unsigned unless the maintainer has an Apple Developer certificate configured.
-  On first start macOS says it cannot verify the app: click **Done**, then open
-  **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the
-  Framesift message. Or run `xattr -dr com.apple.quarantine /Applications/Framesift.app` once.
-  (Right-click → **Open** no longer works for unsigned apps since macOS 15.)
-* **Windows 10/11 x64**: unzip and run `framesift-gui.exe`. SmartScreen will say "Windows protected
-  your PC" for an unsigned build: click **More info** → **Run anyway**. The command-line tool is
-  `framesift.exe` in the same folder.
-* **Linux x64**: `chmod +x Framesift-*.AppImage && ./Framesift-*.AppImage`. The CLI is
-  `./Framesift-*.AppImage cli …`.
-* **From source** (any OS with Python 3.12): `pip install "framesift[gui] @ git+https://github.com/henzel/framesift"`,
-  then `framesift-gui`. Install `ffmpeg` (video thumbnails and playback fallback) and optionally
-  `exiftool` (RAW previews) with your package manager; the desktop bundles ship LGPL builds.
-
-### Update the desktop app
-
-Open **Settings → Check for updates**, even before opening an archive. If a newer stable
-release is available, choose **Update and restart** or **Later**. Framesift downloads the
-package for your computer, checks its size and SHA-256, tests the new app, then replaces
-the installed copy and reopens it. You can cancel during the download. Finish any archive
-operation before installing. Your photos, catalogs and settings stay in place.
-
-The app needs write access to its installation folder. On macOS, run it from Applications
-instead of the disk image. On Windows, keep the extracted folder together. On Linux, run
-the AppImage. Source installs can check for releases and open the downloads page.
-If your version has no update button, install a release with this feature once.
-
-## Quick start
-
-1. Drop one folder onto the [start screen](docs/screenshots/welcome.png), click **Choose Folder…**,
-   or press `⌘O` (`Ctrl+O` on Windows/Linux). The three most recent archives are available here.
-   A new archive scans in
-   the background and fills the Library as files are found. When you reopen a scanned archive,
-   Framesift loads the saved catalog. Use **Rescan folder** next to search to pick up changes on disk.
-2. In **Settings** you can change which folders are used for Candidates and To delete. The defaults
-   are `<Source>/_framesift_review` and `<Source>/_framesift_delete`. Framesift excludes both from the
-   source scan and warns if the folders are on different volumes.
-3. Open **Analysis** and click **Run analysis**. Choose categories in the [report](docs/screenshots/auto.png)
-   and check the item count and total size before clicking **Move selected**. **Analysis options** contains thresholds. Candidates land in
-   `<Review>/<category>/<original relative path>`. Similar shots land in `<Review>/similar/<group>/`.
-4. Open **Candidates** in the sidebar and double-click the first photo you want to review.
-   `→` restores it to its original location and `←` moves it to To delete. Use **Compare groups**
-   to compare duplicate or similar frames.
-5. When you are done: **Settings** → **Empty the Delete folder…**. Until then everything can be
-   undone from **Activity**.
 
 ## Keyboard
 
@@ -117,7 +163,7 @@ Manual mode:
 | `I` | show or hide the info panel |
 | `Esc` | back to the browser |
 
-[Compare groups](docs/screenshots/groups.png) uses `←`/`→` to select a frame and `Z` to switch
+[Compare groups](docs/screenshots/groups.webp) uses `←`/`→` to select a frame and `Z` to switch
 between fit and 100%. The outline shows the current frame. The check and trash symbols show
 the decision for each frame. Press `K` to toggle "keep" or `Enter` to apply (marked frames stay, the
 rest go to To-delete), `↓` skip the group, `Ctrl/Cmd+Z` undo. The best frame is pre-marked.
@@ -126,10 +172,10 @@ Use `⌘1` through `⌘5` to switch between the five sidebar sections and `⌘�
 sidebar. On Windows/Linux use `Ctrl` and `Alt`. The slider in the lower right of the Library
 adjusts thumbnail size. Framesift remembers the size locally.
 
-Use `⌘F` (`Ctrl+F`) to search filenames or paths in [Activity](docs/screenshots/journal.png).
+Use `⌘F` (`Ctrl+F`) to search filenames or paths in [Activity](docs/screenshots/journal.webp).
 Click, `Shift`, `Ctrl/Cmd` and rubber-band
 selection work with **Keep**, **Move to Delete** and **Restore**. Double-click, `Enter` or
-`Space` opens [manual review](docs/screenshots/review.png) at the selected item with the current search, sort and filter.
+`Space` opens [manual review](docs/screenshots/review.webp) at the selected item with the current search, sort and filter.
 
 ## The automatic categories
 
@@ -155,6 +201,9 @@ The heavy work — scanning, hashing, pHash — should run where the disks are. 
 contains the CLI, ffmpeg/ffprobe (LGPL) and exiftool; it works on `linux/amd64` and
 `linux/arm64`. The catalog lives in `<Review>/.framesift/`, so the desktop app on your Mac or
 PC can open the same folder over SMB afterwards and continue with what the NAS computed.
+
+<details>
+<summary>Set up Synology DSM 7 with SSH or Container Manager</summary>
 
 **Synology DSM 7 — SSH** (Control Panel → Terminal & SNMP → Enable SSH service; log in as an
 administrator; Docker on DSM needs `sudo`):
@@ -196,6 +245,8 @@ Change `command` for each step (`classify`, `report`, `apply --yes`, `undo --all
 `purge --yes`). Progress goes to `<Review>/.framesift/logs/framesift-<date>.log` (`tail -f` it),
 full lists to `<Review>/.framesift/reports/`. `--low-priority` uses `nice`/`ionice` so the NAS
 stays responsive; add `--cpu-shares 256` to `docker run` for an extra brake.
+
+</details>
 
 ## Command line
 
@@ -256,3 +307,5 @@ separate processes; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports with the `framesift status --json` output
 and a few lines of the log are the most useful thing you can send.
+
+[Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Русская версия](README.ru.md)

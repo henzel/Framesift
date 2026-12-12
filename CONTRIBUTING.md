@@ -32,7 +32,16 @@ three tiny HEIC files and the HEVC clip in `tests/fixtures/bin/` were produced o
 `tests/fixtures/gen_heic_fixtures.py`. Never add real photos to the repository.
 
 `python tests/perf/bench.py --files 50000` runs the performance check from the spec.
-`python tests/fixtures/make_screenshots.py` regenerates the README screenshots offscreen.
+The [Iceland demo album](tests/fixtures/showcase) contains synthetic artwork only. The
+capture script reads its contact sheet, creates camera metadata, duplicate files, a burst
+and short video fixtures, then runs the real desktop workflow in a temporary directory.
+Use macOS with FFmpeg on PATH to reproduce the Retina screenshots, including the Live Photo
+and the light and dark Library views. Both READMEs use the same album.
+
+```bash
+python tests/fixtures/make_screenshots.py
+python tests/fixtures/make_screenshots.py --language ru
+```
 
 ## Pull requests
 
