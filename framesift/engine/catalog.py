@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import resources
@@ -62,6 +62,23 @@ class FileEntry:
     kind: str
     size: int
     mtime_ns: int
+
+
+@dataclass(slots=True, eq=False)
+class _ClassificationRow(Mapping[str, Any]):
+    """Keep the SQLite tuple and share one column index across the snapshot."""
+
+    _values: tuple[Any, ...]
+    _columns: dict[str, int]
+
+    def __getitem__(self, key: str) -> Any:
+        return self._values[self._columns[key]]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._columns)
+
+    def __len__(self) -> int:
+        return len(self._columns)
 
 
 class CatalogLock:
@@ -675,26 +692,43 @@ class Catalog:
     def meta(self, file_id: int) -> sqlite3.Row | None:
         return self.one("SELECT * FROM file_meta WHERE file_id=?", (file_id,))
 
+    _FILES_WITH_META = (
+        "SELECT f.*, "
+        "m.format AS m_format, m.width AS m_width, m.height AS m_height, m.orientation AS m_orientation, "
+        "m.make AS m_make, m.model AS m_model, m.software AS m_software, m.date_taken AS m_date_taken, "
+        "m.date_taken_ts AS m_date_taken_ts, m.date_source AS m_date_source, m.user_comment AS m_user_comment, "
+        "m.content_id AS m_content_id, m.duration_ms AS m_duration_ms, m.codec AS m_codec, m.bitrate AS m_bitrate, "
+        "m.fps AS m_fps, m.has_preview AS m_has_preview, m.preview_kind AS m_preview_kind, "
+        "m.preview_offset AS m_preview_offset, m.preview_length AS m_preview_length, "
+        "m.camera_known AS m_camera_known, m.structure_ok AS m_structure_ok, m.extractor AS m_extractor, "
+        "a.partial_hash AS a_partial_hash, a.full_hash AS a_full_hash, a.phash AS a_phash, "
+        "a.sharpness AS a_sharpness, a.brightness AS a_brightness, a.dark_p99 AS a_dark_p99, "
+        "a.decode_error AS a_decode_error, "
+        "(a.file_id IS NOT NULL AND a.size=f.size AND a.mtime_ns=f.mtime_ns) AS a_valid "
+        "FROM files f LEFT JOIN file_meta m ON m.file_id=f.id AND m.size=f.size AND m.mtime_ns=f.mtime_ns "
+        "LEFT JOIN file_analysis a ON a.file_id=f.id "
+        "WHERE f.root=? AND f.status=?"
+    )
+
     def files_with_meta(self, root: str = "source", status: str = "present") -> list[sqlite3.Row]:
         """Files joined with metadata and analysis (columns prefixed m_ / a_)."""
-        return self.query(
-            "SELECT f.*, "
-            "m.format AS m_format, m.width AS m_width, m.height AS m_height, m.orientation AS m_orientation, "
-            "m.make AS m_make, m.model AS m_model, m.software AS m_software, m.date_taken AS m_date_taken, "
-            "m.date_taken_ts AS m_date_taken_ts, m.date_source AS m_date_source, m.user_comment AS m_user_comment, "
-            "m.content_id AS m_content_id, m.duration_ms AS m_duration_ms, m.codec AS m_codec, m.bitrate AS m_bitrate, "
-            "m.fps AS m_fps, m.has_preview AS m_has_preview, m.preview_kind AS m_preview_kind, "
-            "m.preview_offset AS m_preview_offset, m.preview_length AS m_preview_length, "
-            "m.camera_known AS m_camera_known, m.structure_ok AS m_structure_ok, m.extractor AS m_extractor, "
-            "a.partial_hash AS a_partial_hash, a.full_hash AS a_full_hash, a.phash AS a_phash, "
-            "a.sharpness AS a_sharpness, a.brightness AS a_brightness, a.dark_p99 AS a_dark_p99, "
-            "a.decode_error AS a_decode_error, "
-            "(a.file_id IS NOT NULL AND a.size=f.size AND a.mtime_ns=f.mtime_ns) AS a_valid "
-            "FROM files f LEFT JOIN file_meta m ON m.file_id=f.id AND m.size=f.size AND m.mtime_ns=f.mtime_ns "
-            "LEFT JOIN file_analysis a ON a.file_id=f.id "
-            "WHERE f.root=? AND f.status=? ORDER BY f.id",
-            (root, status),
-        )
+        return self.query(self._FILES_WITH_META + " ORDER BY f.id", (root, status))
+
+    def classification_rows(self) -> list[Mapping[str, Any]]:
+        """Load only the columns used by classification rules and analysis workers."""
+        with self._mutex:
+            cursor = self.conn.execute(
+                "SELECT id, root, rel_path, rel_path_os, name, stem, ext, kind, size, mtime_ns, "
+                "item_id, edited_of, m_format, m_width, m_height, m_orientation, m_make, m_model, "
+                "m_software, m_date_taken_ts, m_user_comment, m_duration_ms, m_preview_kind, "
+                "m_preview_offset, m_preview_length, m_camera_known, m_structure_ok, "
+                "a_partial_hash, a_full_hash, a_phash, a_sharpness, a_brightness, a_dark_p99, "
+                f"a_decode_error, a_valid FROM ({self._FILES_WITH_META}) ORDER BY id",
+                ("source", "present"),
+            )
+            cursor.row_factory = None
+            columns = {column[0]: i for i, column in enumerate(cursor.description)}
+            return [_ClassificationRow(values, columns) for values in cursor]
 
     # ------------------------------------------------------------------ analysis
     def set_analysis(self, file_id: int, size: int, mtime_ns: int, **fields: Any) -> None:

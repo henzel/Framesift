@@ -1,9 +1,10 @@
-"""One function per category. Each takes plain dict rows (files + m_* meta + a_* analysis)."""
+"""One function per category. Each takes read-only rows (files + m_* meta + a_* analysis)."""
 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,7 +17,7 @@ from framesift.engine.config import (
     is_phone_screen,
 )
 
-Row = dict[str, Any]
+Row = Mapping[str, Any]
 
 
 @dataclass
@@ -313,9 +314,11 @@ def rule_similar(
     ]
     items.sort(key=lambda r: (r["m_date_taken_ts"], r["id"]))
     window = cfg.similar_window_seconds
-    parent: dict[int, int] = {r["id"]: r["id"] for r in items}
+    distance = cfg.similar_distance
+    parent: dict[int, int] = {}
 
     def find(x: int) -> int:
+        parent.setdefault(x, x)
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
@@ -326,20 +329,26 @@ def rule_similar(
         if ra != rb:
             parent[max(ra, rb)] = min(ra, rb)
 
-    edited_links = {(r["id"], r["edited_of"]) for r in rows if r.get("edited_of")}
-    hashes = {r["id"]: phash_unsigned(r["a_phash"]) or 0 for r in items}
-    for i, a in enumerate(items):
-        ta = a["m_date_taken_ts"]
-        for b in items[i + 1 :]:
-            if b["m_date_taken_ts"] - ta > window:
-                break
-            if (a["id"], b["id"]) in edited_links or (b["id"], a["id"]) in edited_links:
+    # A burst can span several windows. Keep group links after a frame expires.
+    recent: deque[tuple[int, int, int, int | None]] = deque()
+    for r in items:
+        taken, file_id = r["m_date_taken_ts"], r["id"]
+        phash = phash_unsigned(r["a_phash"]) or 0
+        edited_of = r.get("edited_of")
+        while recent and taken - recent[0][0] > window:
+            recent.popleft()
+        for _, other_id, other_hash, other_edited_of in recent:
+            if edited_of == other_id or other_edited_of == file_id:
                 continue
-            if hamming(hashes[a["id"]], hashes[b["id"]]) <= cfg.similar_distance:
-                union(a["id"], b["id"])
+            if hamming(phash, other_hash) <= distance:
+                union(other_id, file_id)
+        recent.append((taken, file_id, phash, edited_of))
+
+    # Only IDs participating in a match need a group.
     groups: dict[int, list[Row]] = defaultdict(list)
     for r in items:
-        groups[find(r["id"])].append(r)
+        if r["id"] in parent:
+            groups[find(r["id"])].append(r)
     out: list[Candidate] = []
     n = 0
     for _root, members in sorted(groups.items()):

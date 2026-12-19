@@ -99,14 +99,15 @@ RAW previews. The desktop packages already include these tools.
 
 ### Update the desktop app
 
-In builds with the updater, open **Settings → Check for updates**. Choose **Update and restart**
+In Framesift 0.4.0 or later, open **Settings → Check for updates**. Choose **Update and restart**
 to download a newer stable release, or **Later** to keep working. You can cancel the download.
 Framesift checks the size and SHA-256, tests the new build and reopens it with your settings intact.
 
 Finish any archive operation first. The installation folder must be writable. Launch the Mac app
 from Applications, keep the Windows folder together, or run the Linux AppImage. Source installs
 can check for releases and open the downloads page. **The original v0.3.0 downloads and earlier
-versions predate the updater.** Install a build with the button once to enable future in-app updates.
+versions predate the updater.** [Install the latest version](https://github.com/henzel/Framesift/releases/latest)
+once to enable future in-app updates.
 
 ## Quick start
 

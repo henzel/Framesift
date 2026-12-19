@@ -51,6 +51,16 @@ def test_auto_mode_report_thresholds_and_apply(
     assert auto.cards["screenshots"].count_label.text() == "3"
     assert auto.cards["junk"].count_label.text() == "6"
     assert len(auto.cards["screenshots"].thumbs) == 3
+    run_id = auto.plan.run_id
+    similar = auto.cards["similar"].count_label
+    assert similar.text() == "2"
+    auto.options_btn.click()
+    auto.similar_window.setValue(1)
+    qtbot.waitUntil(lambda: similar.text() == "0")
+    auto.similar_window.setValue(60)
+    qtbot.waitUntil(lambda: similar.text() == "2")
+    assert auto.plan.run_id == run_id
+    auto.options_btn.click()
     if manifest["short_videos"]:
         assert auto.cards["short_videos"].count_label.text() != "0"
         auto.short_video.setValue(1.0)  # recompute from the catalog, no rescanning

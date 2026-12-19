@@ -118,11 +118,16 @@ def measure_gui(app, win, archive: Path, startup: float) -> dict[str, float]:
     pump_until(
         lambda: not getattr(model, "loading", False) and model.rowCount() > 3, "photo filter"
     )
-    win.browser._open_at(0)
+    # Name sorting puts the deliberately unreadable ._ sidecar and broken JPEG
+    # fixtures first. Time review starting at the first synthetic camera frame.
+    start = next(
+        (i for i in range(model.rowCount() - 1) if model.index(i).data().startswith("IMG_")), 0
+    )
+    win.browser._open_at(start)
     review = win.review
     pump_until(lambda: review.current_id in review.images, "first frame in review")
     next_times = []
-    for _ in range(min(20, len(review.ids) - 1)):
+    for _ in range(min(20, len(review.ids) - start - 1)):
         before = time.perf_counter()
         review.act_skip()
         pump_until(lambda: review.current_id in review.images, "next frame in review")
