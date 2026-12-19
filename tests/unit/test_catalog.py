@@ -139,6 +139,39 @@ def test_rescan_over_smb_keeps_files_unchanged(tmp_path: Path) -> None:
     cat.close()
 
 
+def test_classification_snapshot_matches_present_sources_and_checks_versions(
+    tmp_path: Path,
+) -> None:
+    with Catalog.open(tmp_path / "review") as cat:
+        assert cat.classification_rows() == []
+        entries = [
+            FileEntry(root, name, None, "", name, name[:-4], "jpg", "photo", 100, 40)
+            for root, name in (
+                ("source", "z.jpg"),
+                ("source", "a.jpg"),
+                ("source", "missing.jpg"),
+                ("review", "staged.jpg"),
+            )
+        ]
+        cat.upsert_files(entries, "t1", cat.next_scan_generation())
+        first, second, missing = [row["id"] for row in cat.files_with_meta()]
+        cat.set_status(missing, "missing")
+        for file_id in (first, second):
+            cat.set_file_meta(file_id, 100, 40, {"format": "jpeg", "preview_offset": 21})
+            cat.set_analysis(file_id, 100, 40, phash=-5, dark_p99=0.8)
+        cat.execute("UPDATE files SET mtime_ns=41 WHERE id=?", (second,))
+
+        rows = cat.classification_rows()
+        assert [row["id"] for row in rows] == [first, second]
+        assert rows[0]["a_valid"] and rows[0]["a_phash"] == -5
+        assert rows[0].get("a_dark_p99") == 0.8 and rows[0]["m_preview_offset"] == 21
+        assert not rows[1]["a_valid"] and rows[1]["m_format"] is None
+        # A compact read must leave the shared connection's default row factory intact.
+        for compact, full in zip(rows, cat.files_with_meta(), strict=True):
+            assert isinstance(full, sqlite3.Row)
+            assert dict(compact) == {key: full[key] for key in compact}
+
+
 @pytest.mark.parametrize("read_only", [False, True])
 def test_schema_too_new_is_refused(tmp_path: Path, monkeypatch, read_only: bool) -> None:
     cat = Catalog.open(tmp_path / "r")

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
 from framesift.engine.catalog import Catalog
 from framesift.engine.classify import classify
-from framesift.engine.classify.rules import name_penalty
+from framesift.engine.classify.rules import name_penalty, rule_similar
 from framesift.engine.config import CATEGORY_ORDER, ClassifyConfig, Roots
 from framesift.engine.plan import build_plan
 from framesift.engine.scanner import scan
@@ -35,6 +36,97 @@ def cands(catalog: Catalog, category: str, keepers: bool = False) -> set[str]:
     return {
         r["f_rel_path"] for r in catalog.candidates(1, category) if bool(r["is_keeper"]) == keepers
     }
+
+
+def _photo(file_id: int, taken: int, phash: int, **fields) -> dict:
+    return {
+        "id": file_id,
+        "item_id": file_id,
+        "rel_path": f"{file_id}.jpg",
+        "kind": "photo",
+        "a_valid": True,
+        "a_phash": phash,
+        "m_date_taken_ts": taken,
+        **fields,
+    }
+
+
+def test_similar_links_boundary_pairs_transitively_and_keeps_stable_group_order() -> None:
+    cfg = ClassifyConfig(similar_window_seconds=60, similar_distance=1)
+    rows = [
+        _photo(5, 120, 3, a_sharpness=40),
+        _photo(2, 181, 3, a_sharpness=50, m_width=20, m_height=20),
+        _photo(4, 60, 1, a_sharpness=20),
+        _photo(3, 0, 0, a_sharpness=100),
+        _photo(1, 181, 3, a_sharpness=50, m_width=10, m_height=20),
+    ]
+    # The gap at 181 separates the bursts. Number groups by minimum ID, not time.
+    found = rule_similar(rows, cfg, 7, set())
+    assert [(c.group_id, c.file_id, c.is_keeper) for c in found] == [
+        ("s7-1", 2, True),
+        ("s7-1", 1, False),
+        ("s7-2", 3, True),
+        ("s7-2", 5, False),
+        ("s7-2", 4, False),
+    ]
+    assert found[3].reason_params == {"keeper": "3.jpg", "delta": 120}
+
+
+def test_similar_zero_window_compares_unsigned_hashes_and_breaks_ties_by_id() -> None:
+    rows = [
+        _photo(3, 10, -(1 << 63)),
+        _photo(2, 10, 0),
+        _photo(1, 11, 0),
+        _photo(4, 10, -1),  # The unsigned hash has all 64 bits set.
+    ]
+    cfg = ClassifyConfig(similar_window_seconds=0, similar_distance=1)
+    found = rule_similar(rows, cfg, 5, set())
+    assert [(c.file_id, c.is_keeper) for c in found] == [(2, True), (3, False)]
+
+
+@pytest.mark.parametrize("edited_first", [False, True])
+def test_similar_skips_edit_links_and_ineligible_neighbours(edited_first: bool) -> None:
+    rows = [
+        _photo(1, 10, 0),
+        _photo(2, 9 if edited_first else 11, 0, edited_of=1),
+        _photo(3, 10, 0, item_id=1),
+        _photo(4, 10, 0, a_valid=False),
+        _photo(5, 10, 0, kind="raw"),
+        _photo(6, 10, 0),
+        _photo(7, 10, 0, m_date_taken_ts=None),
+        _photo(8, 10, 0, a_phash=None),
+    ]
+    assert rule_similar(rows, ClassifyConfig(), 1, {6}) == []
+
+
+def test_cancelled_hashing_resumes_without_replacing_the_previous_run(tmp_path: Path) -> None:
+    roots = Roots.for_source(tmp_path)
+    cfg = ClassifyConfig(enabled={name: name == "duplicates" for name in CATEGORY_ORDER})
+    for i in range(55):
+        (tmp_path / f"{i}.jpg").write_bytes(bytes([i % 5]))
+    cancel = threading.Event()
+
+    def stop_after_fifty(update: dict) -> None:
+        if update["stage"] == "partial_hash" and update["done"] == 50:
+            cancel.set()
+
+    with Catalog.open(roots.review) as catalog:
+        scan(catalog, roots, extract_metadata=False)
+        classify(catalog, roots, cfg, run_id=1, compute=False)
+        stopped = classify(
+            catalog, roots, cfg, run_id=2, workers=2, cancel=cancel, progress=stop_after_fifty
+        )
+        assert stopped.cancelled and stopped.partial_hashed == 50 and stopped.full_hashed == 0
+        assert catalog.latest_run_id() == 1
+
+        resumed = classify(catalog, roots, cfg, run_id=3, workers=1)
+        assert resumed.partial_hashed == 5 and resumed.full_hashed == 55
+        assert resumed.per_category == {"duplicates": 50}
+        groups: dict[str, set[int]] = {}
+        for row in catalog.candidates(3):
+            number = int(Path(row["f_rel_path"]).stem)
+            groups.setdefault(row["group_id"], set()).add(number % 5)
+        assert sorted(groups.values(), key=min) == [{i} for i in range(5)]
 
 
 @pytest.mark.parametrize("category", CATEGORY_ORDER)

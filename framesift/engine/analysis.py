@@ -5,9 +5,13 @@ from __future__ import annotations
 import gc
 import math
 import os
+import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
+from itertools import batched
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
@@ -109,23 +113,38 @@ def phash_unsigned(value: int | None) -> int | None:
     return value + (1 << 64) if value < 0 else value
 
 
-def _worker(task: tuple[str, str, dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+def _payload(roots: Roots, kind: str, row: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    path = str(os_path(roots.path(row["root"]), row["rel_path"], row.get("rel_path_os")))
+    meta = {"size": row["size"]}
+    if kind == "pixels":
+        meta.update(
+            format=row.get("m_format"),
+            ext=row.get("ext"),
+            orientation=row.get("m_orientation"),
+            preview_kind=row.get("m_preview_kind"),
+            preview_offset=row.get("m_preview_offset"),
+            preview_length=row.get("m_preview_length"),
+        )
+    return kind, path, meta
+
+
+def _worker(task: tuple[str, str, dict[str, Any]]) -> dict[str, Any]:
     kind, path, meta = task
     if kind == "partial":
         from framesift.engine.hashing import partial_hash
 
         try:
-            return path, {"partial_hash": partial_hash(Path(path), meta.get("size"))}
+            return {"partial_hash": partial_hash(Path(path), meta.get("size"))}
         except OSError as exc:
-            return path, {"error": str(exc)}
+            return {"error": str(exc)}
     if kind == "full":
         from framesift.engine.hashing import full_hash
 
         try:
-            return path, {"full_hash": full_hash(Path(path))}
+            return {"full_hash": full_hash(Path(path))}
         except OSError as exc:
-            return path, {"error": str(exc)}
-    return path, analyze_pixels(Path(path), meta)
+            return {"error": str(exc)}
+    return analyze_pixels(Path(path), meta)
 
 
 def set_low_priority() -> None:
@@ -157,8 +176,7 @@ def set_low_priority() -> None:
 
 
 def _init_worker(low_priority: bool) -> None:
-    # A forked worker inherits the parent's GC state; the GUI switches automatic collection
-    # off (it collects on its GUI thread), the worker must not.
+    # Workers collect independently of the GUI's manual collection schedule.
     gc.enable()
     if low_priority:
         set_low_priority()
@@ -167,7 +185,7 @@ def _init_worker(low_priority: bool) -> None:
 def run_tasks(
     catalog: Catalog,
     roots: Roots,
-    tasks: Sequence[tuple[str, dict[str, Any]]],
+    tasks: Sequence[tuple[str, Mapping[str, Any]]],
     *,
     workers: int | None = None,
     low_priority: bool = False,
@@ -179,51 +197,43 @@ def run_tasks(
     if not tasks:
         return 0
     workers = workers or max(1, (os.cpu_count() or 2) - 1)
-    payload = []
-    by_path: dict[str, dict[str, Any]] = {}
-    for kind, row in tasks:
-        path = str(os_path(roots.path(row["root"]), row["rel_path"], row.get("rel_path_os")))
-        meta = {
-            "size": row["size"],
-            "format": row.get("m_format"),
-            "ext": row.get("ext"),
-            "orientation": row.get("m_orientation"),
-            "preview_kind": row.get("m_preview_kind"),
-            "preview_offset": row.get("m_preview_offset"),
-            "preview_length": row.get("m_preview_length"),
-        }
-        payload.append((kind, path, meta))
-        by_path[path] = row
     done = 0
-    total = len(payload)
-    if workers == 1 or total <= 4:
-        results = map(_worker, payload)
-        for path, result in results:
-            _store(catalog, by_path[path], result)
-            done += 1
-            if progress and done % 50 == 0:
-                progress({"stage": stage, "done": done, "total": total})
-            if cancel is not None and cancel.is_set():
-                break
-    else:
-        with ProcessPoolExecutor(
-            max_workers=workers, initializer=_init_worker, initargs=(low_priority,)
-        ) as pool:
-            for path, result in pool.map(_worker, payload, chunksize=8):
-                _store(catalog, by_path[path], result)
+    total = len(tasks)
+    executor = (
+        nullcontext()
+        if workers == 1 or total <= 4
+        else ProcessPoolExecutor(
+            max_workers=workers,
+            # Keep the live catalog, its heartbeat thread and Qt state out of workers.
+            mp_context=get_context("forkserver" if sys.platform == "linux" else "spawn"),
+            initializer=_init_worker,
+            initargs=(low_priority,),
+        )
+    )
+    with executor as pool:
+        # Executor.map eagerly submits its input. Bound the outstanding payloads
+        # and use map's input order to associate each result with its catalog row.
+        for batch in batched(tasks, max(1024, workers * 64)):
+            payload = (_payload(roots, kind, row) for kind, row in batch)
+            results = pool.map(_worker, payload, chunksize=8) if pool else map(_worker, payload)
+            for (_, row), result in zip(batch, results, strict=True):
+                _store(catalog, row, result)
                 done += 1
                 if progress and done % 50 == 0:
                     progress({"stage": stage, "done": done, "total": total})
                 if cancel is not None and cancel.is_set():
-                    pool.shutdown(cancel_futures=True)
                     break
+            if cancel is not None and cancel.is_set():
+                if pool:
+                    pool.shutdown(cancel_futures=True)
+                break
     catalog.commit()
     if progress:
         progress({"stage": stage, "done": done, "total": total})
     return done
 
 
-def _store(catalog: Catalog, row: dict[str, Any], result: dict[str, Any]) -> None:
+def _store(catalog: Catalog, row: Mapping[str, Any], result: dict[str, Any]) -> None:
     if "error" in result:
         catalog.add_issue(None, row["rel_path"], "hash_error", result["error"])
         return

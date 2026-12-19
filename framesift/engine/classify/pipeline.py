@@ -43,10 +43,6 @@ class ClassifyStats:
         return dict(self.__dict__)
 
 
-def _load(catalog: Catalog) -> list[Row]:
-    return [dict(r) for r in catalog.files_with_meta("source")]
-
-
 def classify(
     catalog: Catalog,
     roots: Roots,
@@ -60,7 +56,7 @@ def classify(
     compute: bool = True,
 ) -> ClassifyStats:
     stats = ClassifyStats()
-    rows = _load(catalog)
+    rows = catalog.classification_rows()
     stats.files = len(rows)
 
     def cancelled() -> bool:
@@ -69,16 +65,40 @@ def classify(
             return True
         return False
 
+    def analyze(stage: str, select: Callable[[list[Row]], list[tuple[str, Row]]]) -> int:
+        nonlocal rows
+        tasks = select(rows)
+        if not tasks:
+            return 0
+        # Keep only queued rows during analysis. Release them before reading the
+        # updated snapshot so successive stages never hold two full catalogs.
+        rows.clear()
+        done = run_tasks(
+            catalog,
+            roots,
+            tasks,
+            workers=workers,
+            low_priority=low_priority,
+            progress=progress,
+            cancel=cancel,
+            stage=stage,
+        )
+        del tasks
+        if not cancelled():
+            rows = catalog.classification_rows()
+        return done
+
     if compute and cfg.is_enabled("duplicates"):
-        rows = _ensure_hashes(catalog, roots, rows, stats, workers, low_priority, progress, cancel)
+        stats.partial_hashed = analyze("partial_hash", _partial_tasks)
+        if cancelled():
+            return stats
+        stats.full_hashed = analyze("full_hash", _full_tasks)
         if cancelled():
             return stats
     if compute and (
         cfg.is_enabled("blurry_dark") or cfg.is_enabled("similar") or cfg.is_enabled("junk")
     ):
-        rows = _ensure_pixels(
-            catalog, roots, rows, cfg, stats, workers, low_priority, progress, cancel
-        )
+        stats.analyzed = analyze("pixels", lambda data: _pixel_tasks(data, cfg))
         if cancelled():
             return stats
 
@@ -111,7 +131,8 @@ def classify(
             take(rule_blurry_dark(rows, cfg))
         elif category == "similar":
             take(rule_similar(rows, cfg, run_id, set(assigned)))
-    candidates = list(assigned.values())
+    del rows
+    candidates = assigned.values()
     stats.candidates = catalog.replace_candidates(run_id, (c.as_row() for c in candidates))
     per: dict[str, int] = defaultdict(int)
     for c in candidates:
@@ -123,87 +144,39 @@ def classify(
     return stats
 
 
-def _ensure_hashes(
-    catalog: Catalog,
-    roots: Roots,
-    rows: list[Row],
-    stats: ClassifyStats,
-    workers: int | None,
-    low_priority: bool,
-    progress: ProgressFn | None,
-    cancel: threading.Event | None,
-) -> list[Row]:
-    media = [
-        r
-        for r in rows
-        if is_primary(r) and r["kind"] in ("photo", "raw", "video") and r["size"] > 0
-    ]
+def _hashable(r: Row) -> bool:
+    return is_primary(r) and r["kind"] in ("photo", "raw", "video") and r["size"] > 0
+
+
+def _partial_tasks(rows: list[Row]) -> list[tuple[str, Row]]:
     by_size: dict[int, list[Row]] = defaultdict(list)
-    for r in media:
-        by_size[r["size"]].append(r)
-    need_partial = [
+    for r in rows:
+        if _hashable(r):
+            by_size[r["size"]].append(r)
+    return [
         ("partial", r)
         for group in by_size.values()
         if len(group) > 1
         for r in group
         if not (valid_analysis(r) and r.get("a_partial_hash"))
     ]
-    if need_partial:
-        stats.partial_hashed += run_tasks(
-            catalog,
-            roots,
-            need_partial,
-            workers=workers,
-            low_priority=low_priority,
-            progress=progress,
-            cancel=cancel,
-            stage="partial_hash",
-        )
-        if cancel is not None and cancel.is_set():
-            return rows
-        rows = _load(catalog)
-        media = [
-            r
-            for r in rows
-            if is_primary(r) and r["kind"] in ("photo", "raw", "video") and r["size"] > 0
-        ]
+
+
+def _full_tasks(rows: list[Row]) -> list[tuple[str, Row]]:
     by_partial: dict[tuple[int, str], list[Row]] = defaultdict(list)
-    for r in media:
-        if valid_analysis(r) and r.get("a_partial_hash"):
+    for r in rows:
+        if r.get("a_partial_hash") and valid_analysis(r) and _hashable(r):
             by_partial[(r["size"], r["a_partial_hash"])].append(r)
-    need_full = [
+    return [
         ("full", r)
         for group in by_partial.values()
         if len(group) > 1
         for r in group
         if not r.get("a_full_hash")
     ]
-    if need_full:
-        stats.full_hashed += run_tasks(
-            catalog,
-            roots,
-            need_full,
-            workers=workers,
-            low_priority=low_priority,
-            progress=progress,
-            cancel=cancel,
-            stage="full_hash",
-        )
-        rows = _load(catalog)
-    return rows
 
 
-def _ensure_pixels(
-    catalog: Catalog,
-    roots: Roots,
-    rows: list[Row],
-    cfg: ClassifyConfig,
-    stats: ClassifyStats,
-    workers: int | None,
-    low_priority: bool,
-    progress: ProgressFn | None,
-    cancel: threading.Event | None,
-) -> list[Row]:
+def _pixel_tasks(rows: list[Row], cfg: ClassifyConfig) -> list[tuple[str, Row]]:
     photos = [
         r
         for r in rows
@@ -232,21 +205,8 @@ def _ensure_pixels(
                 wanted.append(r)
     if not cfg.is_enabled("junk") and not cfg.is_enabled("blurry_dark"):
         wanted = [r for r in wanted if r["kind"] == "photo"]
-    need = [
+    return [
         ("pixels", r)
         for r in wanted
         if not (valid_analysis(r) and (r.get("a_phash") is not None or r.get("a_decode_error")))
     ]
-    if need:
-        stats.analyzed += run_tasks(
-            catalog,
-            roots,
-            need,
-            workers=workers,
-            low_priority=low_priority,
-            progress=progress,
-            cancel=cancel,
-            stage="pixels",
-        )
-        rows = _load(catalog)
-    return rows

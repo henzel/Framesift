@@ -6,10 +6,22 @@ All notable changes to Framesift are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+If you use Framesift 0.3.0 or earlier, download and install the new desktop
+package once. You can check for future updates from inside Framesift.
+
 ### Added
 
 - Check for stable desktop updates from Settings or the app menu. After confirmation,
   Framesift verifies the download, tests the new build and restarts in place.
+
+### Changed
+
+- Analysis uses less memory on large archives. Framesift reads a smaller set
+  of catalog fields and sends work to analysis processes in batches.
+- Changing the similar-photo thresholds is faster. Framesift keeps a sliding
+  window of nearby frames and preserves group membership as the window advances.
 
 ## [0.3.0] - 2026-12-12
 
@@ -115,7 +127,8 @@ First release.
 - Desktop bundles for macOS (Apple Silicon, Intel), Windows x64 and Linux x64 (AppImage) with
   LGPL builds of ffmpeg and exiftool included.
 
-[Unreleased]: https://github.com/henzel/framesift/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/henzel/framesift/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/henzel/framesift/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/henzel/framesift/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/henzel/framesift/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/henzel/framesift/compare/v0.1.2...v0.1.3

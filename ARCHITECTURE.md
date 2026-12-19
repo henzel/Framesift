@@ -490,6 +490,14 @@ volumes) after the walk of each directory batch.
 Computed lazily: only for files a rule needs, only once per file version, in a
 `ProcessPoolExecutor` (`--workers`, default `cpu_count - 1`, min 1).
 
+Workers start via `forkserver` on Linux and `spawn` on macOS and Windows. This keeps
+them from inheriting the coordinator's open SQLite connection and thread state.
+The coordinator prepares worker inputs in batches of at most `max(1024, 64 × workers)`
+files. Ordered results map directly to the corresponding rows. A single worker and
+small jobs of up to four files run in process. At each stage, only the selected
+rows stay live during computation. The coordinator releases those rows before
+reloading the updated catalog. Stages with no work reuse the existing snapshot.
+
 * **Exact duplicates**: group by `size` (from the scan) → `partial_hash` (BLAKE3 over
   first 64 KB + last 64 KB) for sizes with ≥ 2 files → `full_hash` (BLAKE3, 1 MB
   chunks) only for partial-hash collisions.
@@ -519,6 +527,11 @@ all workers.
 Pure functions over catalog rows. Order and first-match-wins as in the spec; other
 matching categories are stored in `candidates.also` and shown in the reason.
 
+Classification reads the fields needed by the rules and workers from the same
+version-checked joins as `Catalog.files_with_meta`. Rows keep their SQLite tuples
+and share a column index. A cursor-local row factory leaves other catalog reads
+unchanged. No migration or additional cache is required.
+
 | # | Category | Confidence | Rule (defaults in `ClassifyConfig`) | What stays |
 |---|---|---|---|---|
 | 1 | `duplicates` | high | equal `full_hash` among primary files (companions follow their item) | keeper = cleanest name (penalties for ` (1)`, ` copy`, `-1`, `_1`, `Copy of `, ` 2`), then earliest `date_taken`, then shortest path |
@@ -529,6 +542,14 @@ matching categories are stored in `candidates.also` and shown in the reason.
 | 6 | `junk` | high | name in `.DS_Store ._* Thumbs.db desktop.ini`; `size == 0`; `structure_ok = 0` or `decode_error`; orphan `.AAE` (no sibling with the same basename); option `move_all_aae` (off) | — |
 | 7 | `blurry_dark` | low | `sharpness < blur_threshold` (default 12.0, Laplacian variance on the 0–255 scale of the 256 px representation) OR (`brightness < 0.03` AND `dark_p99 < 0.12`) | — |
 | 8 | `similar` | medium | photos with `date_taken`, sorted; pairs within `similar_window_s` (default ±60) and Hamming(pHash) ≤ `similar_distance` (default 6 of 64) → union-find groups; original/edited pairs and companions are never grouped with each other | keeper = highest sharpness, then most pixels |
+
+For similar photos the classifier sorts eligible rows by capture time and file ID.
+A deque holds earlier frames within the inclusive time window. Each pair in that
+window is checked once. A frame leaving the deque keeps its existing group links,
+so a connected burst can span several windows. Only matched IDs enter the union-find
+table. Groups are numbered by minimum file ID. Ties in sharpness and resolution
+go to the lowest file ID. After sorting, the number of comparisons depends on the
+number of pairs in the window and can still be quadratic for one dense burst.
 
 The phone screen table (`config.py`) lists iPhone resolutions (iPhone 4 … 17 families,
 portrait dimensions; matched in both orientations) and a short generic Android list;
@@ -778,9 +799,8 @@ project. The owner chose the first option (§23).
 | open a 50k-item folder → list + first thumbnail | 0.47 s | < 1 s |
 | next item in manual mode (prefetched) | 2 ms | < 100 ms |
 
-The classify peak is dominated by the in-memory row list (three loads of ~50 columns × 50k
-rows); at 100k files it stays within the budget but it is the first thing to slim down (load
-only the columns the rules need).
+In this version, successive loads of about 50 columns per file dominated the
+classification memory peak. Sections 10 and 11 describe the current approach.
 
 ### 20.2 Desktop audit on Apple Silicon
 
@@ -807,6 +827,43 @@ Use `python tests/perf/bench.py --gui-only --root <root>` with a scanned
 `<root>/archive` to repeat the GUI measurements. The timings characterize local I/O.
 The GUI tests simulate a blocked catalog open to verify that the window continues
 processing events. Live SMB throughput depends on the NAS and network.
+
+### 20.3 Repeat classification on Apple Silicon
+
+`tests/perf/bench_classify.py` creates a temporary SQLite catalog with cached photo
+measurements, one close pair per ten records and bursts starting an hour apart.
+A fresh process runs all rules with the default 60-second window. Timing includes
+reading SQLite and replacing candidates. Scanning and decoding are outside this
+measurement. The script prints a digest of candidate IDs, groups, keepers and
+reasons for comparison across revisions.
+
+Medians on an Apple M2 Max with Python 3.14.11, comparing `8819cc5` and the
+sliding window with compact catalog rows. All candidate digests matched.
+
+| Files | Frames per burst | Runs per version | Previous time | New time | Previous peak RSS | New peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|
+| 50,000 | 10 | 5 | 4.565 s | 0.515 s | 253 MiB | 137 MiB |
+| 100,000 | 10 | 3 | 15.021 s | 1.104 s | 472 MiB | 242 MiB |
+| 10,000 | 1,000 | 5 | 1.718 s | 0.493 s | 74 MiB | 52 MiB |
+
+Use `python tests/perf/bench_classify.py --files 50000 --burst 10` to repeat
+the first case. Set `--files 10000 --burst 1000` for the dense case, which
+puts 4,995,000 pairs inside the window.
+
+### 20.4 First classification with three workers
+
+On the same Mac, the CLI processed 50,000 tiny JPEGs from `make_many` plus the
+37 indexed files from `make_dataset`. Each run started with a fresh copy of the
+scanned catalog and no cached measurements. Median time for `classify --workers 3`,
+including report generation, fell from 14.76 s to 8.22 s across three runs per
+version. The median peak of the summed parent and child RSS samples fell from
+780 to 375 MiB. Sampling every 30 ms can miss brief peaks and shared pages can
+count more than once. All eight CSV files and the JSON report matched byte for
+byte. Results on full-resolution media depend on decoding and storage throughput.
+
+For the 100k memory target, the packaged macOS arm64 CLI classified a separate
+100,037-file synthetic archive with default parallelism. Peak summed RSS sampled
+at the same interval was 1,027 MiB. The parent process alone peaked at 327 MiB.
 
 ## 21. Decisions where the specification is silent
 
